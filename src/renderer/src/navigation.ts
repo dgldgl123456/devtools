@@ -52,6 +52,13 @@ export const navGroups: NavGroup[] = [
         status: 'live'
       },
       {
+        id: 'board-connect',
+        label: '板卡连接',
+        caption: '保存板卡无线 IP 并连接',
+        icon: 'link',
+        status: 'live'
+      },
+      {
         id: 'network',
         label: '一键配网',
         caption: 'USB ADB / 串口配置网络',

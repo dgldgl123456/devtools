@@ -90,6 +90,7 @@ import AppIcon from './components/AppIcon.vue'
 import logo from './assets/roboparty.png'
 import { navGroups } from './navigation'
 import AboutPage from './pages/AboutPage.vue'
+import BoardConnectPage from './pages/BoardConnectPage.vue'
 import BoardPage from './pages/BoardPage.vue'
 import CanMonitorPage from './pages/CanMonitorPage.vue'
 import DashboardPage from './pages/DashboardPage.vue'
@@ -110,6 +111,7 @@ const PAGE_COMPONENTS: Record<PageId, string> = {
   env: 'EnvironmentPage',
   toolbox: 'ToolboxPage',
   devices: 'DevicePage',
+  'board-connect': 'BoardConnectPage',
   network: 'NetworkPage',
   firmware: 'FirmwarePage',
   serial: 'SerialConsolePage',
@@ -130,6 +132,7 @@ export default defineComponent({
     EnvironmentPage,
     ToolboxPage,
     DevicePage,
+    BoardConnectPage,
     NetworkPage,
     FirmwarePage,
     SerialConsolePage,

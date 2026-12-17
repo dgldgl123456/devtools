@@ -9,6 +9,7 @@ export type PageId =
   | 'env'
   | 'toolbox'
   | 'devices'
+  | 'board-connect'
   | 'network'
   | 'firmware'
   | 'serial'
@@ -284,6 +285,8 @@ export interface AppSettings {
   autoDiagnose: boolean
   startupPage: PageId
   logRetentionDays: number
+  boardWirelessIp: string
+  boardAdbPort: number
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -291,7 +294,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultTransport: 'adb',
   autoDiagnose: true,
   startupPage: 'dashboard',
-  logRetentionDays: 14
+  logRetentionDays: 14,
+  boardWirelessIp: '',
+  boardAdbPort: 5555
 }
 
 export const PAGE_IDS: PageId[] = [
@@ -299,6 +304,7 @@ export const PAGE_IDS: PageId[] = [
   'env',
   'toolbox',
   'devices',
+  'board-connect',
   'network',
   'firmware',
   'serial',

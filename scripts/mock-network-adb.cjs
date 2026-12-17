@@ -30,6 +30,7 @@ const state = {
   wired: false,
   noUsb: false,
   noUsbAttr: false,
+  connected: null,
   commands: []
 }
 
@@ -46,6 +47,9 @@ function fakeDevices() {
     )
   }
   lines.push('127.0.0.1:5555\tdevice product:RemoteBoard model:Remote_Board transport_id:2')
+  if (state.connected) {
+    lines.push(`${state.connected}\tdevice product:MockBoard model:Mock_Board transport_id:3`)
+  }
   lines.push('')
   return lines.join('\n')
 }
@@ -133,6 +137,18 @@ function extractShellVariable(script, name) {
 function handleAdb(args) {
   if (args[0] === 'devices') {
     return { ok: true, stdout: fakeDevices(), stderr: '' }
+  }
+
+  if (args[0] === 'connect') {
+    const address = String(args[1] || '')
+    state.connected = address || null
+    return { ok: true, stdout: `connected to ${address}\n`, stderr: '' }
+  }
+
+  if (args[0] === 'disconnect') {
+    const address = String(args[1] || '')
+    if (!address || state.connected === address) state.connected = null
+    return { ok: true, stdout: `disconnected ${address}\n`, stderr: '' }
   }
 
   if (args[0] === '-s' && args[2] === 'shell') {
@@ -278,6 +294,7 @@ function resetState() {
   state.wired = false
   state.noUsb = false
   state.noUsbAttr = false
+  state.connected = null
   state.commands = []
 }
 

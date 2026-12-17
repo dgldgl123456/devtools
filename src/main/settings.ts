@@ -36,6 +36,19 @@ function normalizeStartupPage(value: unknown): PageId {
   return PAGE_IDS.includes(value as PageId) ? (value as PageId) : 'dashboard'
 }
 
+const IPV4 =
+  /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
+
+function normalizeBoardIp(value: unknown): string {
+  const ip = typeof value === 'string' ? value.trim() : ''
+  return IPV4.test(ip) ? ip : ''
+}
+
+function normalizeBoardPort(value: unknown): number {
+  const port = Number(value)
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 5555
+}
+
 function sanitize(input: Partial<AppSettings> | null | undefined): AppSettings {
   const fallback = defaultSettings()
   const candidate = input ?? {}
@@ -52,7 +65,9 @@ function sanitize(input: Partial<AppSettings> | null | undefined): AppSettings {
     startupPage: normalizeStartupPage(candidate.startupPage),
     logRetentionDays: Number.isFinite(retention)
       ? Math.min(Math.max(Math.round(retention), 1), 365)
-      : fallback.logRetentionDays
+      : fallback.logRetentionDays,
+    boardWirelessIp: normalizeBoardIp(candidate.boardWirelessIp),
+    boardAdbPort: normalizeBoardPort(candidate.boardAdbPort)
   }
 }
 
@@ -87,7 +102,9 @@ export async function writeSettings(input: Partial<AppSettings>): Promise<AppSet
       defaultTransport: settings.defaultTransport,
       autoDiagnose: settings.autoDiagnose,
       startupPage: settings.startupPage,
-      logRetentionDays: settings.logRetentionDays
+      logRetentionDays: settings.logRetentionDays,
+      boardWirelessIp: settings.boardWirelessIp,
+      boardAdbPort: settings.boardAdbPort
     })
   })
   return settings

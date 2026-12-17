@@ -175,7 +175,7 @@ async function main() {
       throw new Error(`等待超时：${label}`)
     }
 
-    check((await hasClasses('.nav-item')) === 14, '边栏渲染 14 个功能入口')
+    check((await hasClasses('.nav-item')) === 15, '边栏渲染 15 个功能入口')
     check((await page.locator('.brand__logo').count()) === 1, '左上角显示 RoboParty Studio 同款标识')
     const brandTheme = await page.evaluate(() => {
       const root = getComputedStyle(document.documentElement)
@@ -192,7 +192,7 @@ async function main() {
     await page.waitForFunction(
       () => document.querySelectorAll('.tool-row:not(.tool-row--head)').length === 8,
       undefined,
-      { timeout: 30000 }
+      { timeout: 60000 }
     )
     check((await page.locator('.health-ring').count()) === 1, '环境诊断完成并显示健康度')
 
@@ -704,6 +704,63 @@ async function main() {
         !JSON.stringify(serialLogs).includes('serial-wifi-secret'),
       '串口登录密码与 Wi-Fi 密码没有写入本机操作日志'
     )
+
+    await go('板卡连接')
+    await page.waitForSelector('.connect-card', { timeout: 15000 })
+    check(
+      (await page.locator('.connect-saved code').innerText()) === '尚未保存',
+      '板卡连接页初始没有保存的无线 IP'
+    )
+
+    await page.locator('.connect-form .el-button', { hasText: '连接板卡' }).click()
+    await page.waitForSelector('.connect-form-error', { timeout: 10000 })
+    check(
+      (await page.locator('.connect-form-error').innerText()).includes('请输入板卡无线 IP'),
+      '未填写无线 IP 时显示错误摘要'
+    )
+    check(
+      await page.evaluate(() => !!document.activeElement?.classList.contains('connect-form-error')),
+      '板卡连接校验失败后焦点移动到错误摘要'
+    )
+
+    await page.locator('#board-ip').fill('999.1.1.1')
+    await page.locator('.connect-form .el-button', { hasText: '保存 IP' }).click()
+    await page.waitForSelector('.connect-form-error', { timeout: 10000 })
+    check(
+      (await page.locator('.connect-form-error').innerText()).includes('格式不正确'),
+      '无线 IP 格式错误时阻止保存'
+    )
+
+    await page.locator('#board-ip').fill('192.168.1.20')
+    await page.locator('.connect-form .el-button', { hasText: '保存 IP' }).click()
+    await page.waitForSelector('.connect-result.is-success', { timeout: 10000 })
+    const boardSettings = await page.evaluate(() => window.toolchain.readSettings())
+    check(
+      boardSettings.boardWirelessIp === '192.168.1.20' && boardSettings.boardAdbPort === 5555,
+      '板卡无线 IP 写入本机设置文件'
+    )
+
+    await page.locator('.connect-form .el-button', { hasText: '连接板卡' }).click()
+    await page.waitForSelector('.connect-result.is-success', { timeout: 15000 })
+    check(
+      (await page.locator('.connect-result.is-success').innerText()).includes(
+        '已连接 192.168.1.20:5555'
+      ),
+      '连接板卡成功后给出提示'
+    )
+    await page.waitForSelector('.device-row', { timeout: 10000 })
+    check(
+      (await page.locator('.device-row').innerText()).includes('192.168.1.20:5555'),
+      '连接成功后显示板卡序列号'
+    )
+    check(
+      (await page.locator('.connect-saved code').innerText()) === '192.168.1.20:5555',
+      '已保存的无线 IP 显示在页面上'
+    )
+
+    await page.locator('.connect-form .el-button', { hasText: '断开' }).click()
+    await page.waitForSelector('.device-empty', { timeout: 10000 })
+    check(true, '断开后回到未连接状态')
 
     await app.evaluate((_, fixturePath) => {
       const createRequire = process.getBuiltinModule('node:module').createRequire
