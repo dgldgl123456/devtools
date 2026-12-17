@@ -255,4 +255,20 @@ function setNoUsbDevices(value) {
   state.noUsb = Boolean(value)
 }
 
-module.exports = { install, restore, getState, setNoUsbDevices }
+function resetState() {
+  state.wifiSsid = null
+  state.lastWifiPassword = null
+  state.wired = false
+  state.noUsb = false
+  state.commands = []
+}
+
+/**
+ * Shared by the simulated serial console so both channels run the same
+ * NetworkManager command handler and board state.
+ */
+function executeShell(script) {
+  return handleAdb(['-s', 'MOCKUSB001', 'shell', String(script)])
+}
+
+module.exports = { install, restore, getState, setNoUsbDevices, resetState, executeShell }

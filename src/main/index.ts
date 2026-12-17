@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type {
   AppInfo,
   AppSettings,
@@ -11,7 +12,10 @@ import type {
   FileFilterOption,
   ModelSessionRequest,
   PickedFile,
-  SaveReportPayload
+  SaveReportPayload,
+  SerialConnectRequest,
+  SerialWifiConnectRequest,
+  SerialWiredConnectRequest
 } from '../shared/types'
 import { connectAdb, disconnectAdb, scanAdbDevices } from './devices'
 import { probeEnvironment } from './environment'
@@ -25,8 +29,13 @@ import {
 import {
   connectBoardWifi,
   connectBoardWired,
+  connectSerialConsole,
+  connectSerialWifi,
+  connectSerialWired,
   getBoardNetworkStatus,
-  scanBoardWifi
+  getSerialNetworkStatus,
+  scanBoardWifi,
+  scanSerialWifi
 } from './network'
 import {
   deleteReport,
@@ -36,6 +45,12 @@ import {
   reportsDirectory,
   saveReport
 } from './reports'
+import {
+  closeAllSerialSessions,
+  closeSerialSession,
+  listSerialPorts,
+  setSerialBackendForTesting
+} from './serial'
 import { readSettings, settingsFilePath, writeSettings } from './settings'
 
 let mainWindow: BrowserWindow | null = null
@@ -222,6 +237,34 @@ function registerIpcHandlers(): void {
     return connectBoardWifi(request)
   })
 
+  ipcMain.handle('network:serial-ports', async () => {
+    return listSerialPorts()
+  })
+
+  ipcMain.handle('network:serial-open', async (_event, request: SerialConnectRequest) => {
+    return connectSerialConsole(request)
+  })
+
+  ipcMain.handle('network:serial-close', async (_event, sessionId: string) => {
+    await closeSerialSession(sessionId)
+  })
+
+  ipcMain.handle('network:serial-status', async (_event, sessionId: string) => {
+    return getSerialNetworkStatus(sessionId)
+  })
+
+  ipcMain.handle('network:serial-scan-wifi', async (_event, sessionId: string, interfaceName?: string) => {
+    return scanSerialWifi(sessionId, interfaceName)
+  })
+
+  ipcMain.handle('network:serial-connect-wired', async (_event, request: SerialWiredConnectRequest) => {
+    return connectSerialWired(request)
+  })
+
+  ipcMain.handle('network:serial-connect-wifi', async (_event, request: SerialWifiConnectRequest) => {
+    return connectSerialWifi(request)
+  })
+
   ipcMain.handle('dialog:pick-file', async (_event, filters?: unknown): Promise<PickedFile | null> => {
     const owner = BrowserWindow.getFocusedWindow() ?? mainWindow
     if (!owner) return null
@@ -404,6 +447,7 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    void closeAllSerialSessions()
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -453,6 +497,26 @@ if (!hasSingleInstanceLock) {
     Menu.setApplicationMenu(null)
     protocol.handle(MODEL_SCHEME, handleModelProtocol)
     await mkdir(logsDirectory(), { recursive: true }).catch(() => undefined)
+    if (isDev && process.env.RP_TOOLCHAIN_SERIAL_BACKEND) {
+      try {
+        const module = await import(
+          pathToFileURL(resolve(process.env.RP_TOOLCHAIN_SERIAL_BACKEND)).href
+        )
+        const factory =
+          module.createSerialBackend ??
+          module.default?.createSerialBackend ??
+          module.default ??
+          null
+        setSerialBackendForTesting(typeof factory === 'function' ? factory() : factory)
+      } catch (error) {
+        await appendLog({
+          level: 'error',
+          scope: 'serial',
+          message: '串口测试后端加载失败',
+          detail: String(error)
+        })
+      }
+    }
     registerIpcHandlers()
     createWindow()
     await appendLog({
@@ -469,5 +533,9 @@ if (!hasSingleInstanceLock) {
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
+  })
+
+  app.on('before-quit', () => {
+    void closeAllSerialSessions()
   })
 }

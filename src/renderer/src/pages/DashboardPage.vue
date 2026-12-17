@@ -320,7 +320,7 @@ export default defineComponent({
         {
           page: 'network',
           title: '一键配网',
-          caption: 'USB ADB 配置有线 / Wi-Fi',
+          caption: 'USB ADB / 串口配置网络',
           icon: 'wifi'
         },
         {

@@ -196,7 +196,7 @@ const TOOLS: ToolEntry[] = [
   {
     id: 'network-setup',
     title: '一键配网',
-    description: '通过 USB ADB 为刚烧录的板卡配置有线 DHCP 或 Wi-Fi，Wi-Fi 密码无需写入本机日志。',
+    description: '通过 USB ADB 或调试串口为刚烧录的板卡配置有线 DHCP 或 Wi-Fi，Wi-Fi 密码无需写入本机日志。',
     icon: 'wifi',
     tone: 'primary',
     category: 'device',

@@ -32,7 +32,7 @@
           把分散在终端里的步骤组织成可追溯的界面。
         </p>
         <div class="about-hero__chips">
-          <span class="version-chip">v{{ appInfo ? appInfo.version : '0.4.0' }}</span>
+          <span class="version-chip">v{{ appInfo ? appInfo.version : '0.5.0' }}</span>
           <span>Electron</span>
           <span>TypeScript</span>
           <span>Vue 3</span>
@@ -204,7 +204,7 @@ export default defineComponent({
       liveFeatures: [
         '环境诊断：Node.js、npm、Git、ADB、Python、.NET、pnpm、VS Code',
         'ADB 设备扫描、无线地址连接与断开',
-        'USB ADB 一键配网：有线 DHCP 与 Wi-Fi 扫描、连接、状态回读',
+        'USB ADB / 调试串口一键配网：有线 DHCP 与 Wi-Fi 扫描、连接、状态回读',
         '报告归档、预览、定位与删除',
         '操作日志查看、筛选与清空',
         '设置持久化与本机目录打开',
