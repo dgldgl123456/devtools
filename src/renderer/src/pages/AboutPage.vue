@@ -32,7 +32,7 @@
           把分散在终端里的步骤组织成可追溯的界面。
         </p>
         <div class="about-hero__chips">
-          <span class="version-chip">v{{ appInfo ? appInfo.version : '0.5.1' }}</span>
+          <span class="version-chip">v{{ appInfo ? appInfo.version : '0.6.0' }}</span>
           <span>Electron</span>
           <span>TypeScript</span>
           <span>Vue 3</span>
