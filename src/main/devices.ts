@@ -49,6 +49,22 @@ function cleanText(value: string): string {
   return value.replace(/\r/g, '').trim()
 }
 
+/** `adb connect` 建立的 TCP 传输，序列号永远是 `主机:端口`。 */
+const TCP_SERIAL = /^[^\s:]+:\d{1,5}$/
+const EMULATOR_SERIAL = /^emulator-\d+$/i
+
+/**
+ * `adb devices -l` 不一定输出 `usb:` 字段（部分 Windows 驱动下的板卡只输出
+ * 序列号、状态与 transport_id）。TCP 传输的序列号必然是 `主机:端口`，因此按
+ * 序列号格式判断比依赖 `usb:` 字段可靠。
+ */
+function resolveTransport(serial: string, usbAttribute: string | undefined): string | null {
+  if (usbAttribute) return 'USB'
+  if (TCP_SERIAL.test(serial)) return '网络'
+  if (EMULATOR_SERIAL.test(serial)) return null
+  return 'USB'
+}
+
 function parseDevices(output: string): AdbDevice[] {
   const devices: AdbDevice[] = []
 
@@ -70,7 +86,7 @@ function parseDevices(output: string): AdbDevice[] {
 
     const model = attributes.model ? attributes.model.replace(/_/g, ' ') : null
     const product = attributes.product ? attributes.product.replace(/_/g, ' ') : null
-    const transport = attributes.usb ? 'USB' : serial.includes(':') ? '网络' : null
+    const transport = resolveTransport(serial, attributes.usb)
 
     devices.push({
       serial,
@@ -83,6 +99,24 @@ function parseDevices(output: string): AdbDevice[] {
   }
 
   return devices
+}
+
+/**
+ * 部分 adb 版本不会在 `devices -l` 里带 model/product，这里向板端补一次只读
+ * `getprop`，让界面显示可读的板卡名称。失败时保持序列号不变。
+ */
+async function fillDeviceDescription(adbPath: string, device: AdbDevice): Promise<void> {
+  if (device.state !== 'device' || (device.model && device.product)) return
+  const result = await runAdb(
+    adbPath,
+    ['-s', device.serial, 'shell', 'getprop ro.product.model; getprop ro.product.name'],
+    6000
+  )
+  if (!result.ok) return
+  const [model, product] = cleanText(result.stdout).split('\n').map((line) => line.trim())
+  if (!device.model && model) device.model = model
+  if (!device.product && product) device.product = product
+  device.description = device.model || device.product || device.serial
 }
 
 export async function scanAdbDevices(): Promise<AdbScanResult> {
@@ -111,13 +145,10 @@ export async function scanAdbDevices(): Promise<AdbScanResult> {
     }
   }
 
-  return {
-    available: true,
-    checkedAt,
-    devices: parseDevices(result.stdout),
-    adbPath,
-    error: null
-  }
+  const devices = parseDevices(result.stdout)
+  await Promise.all(devices.map((device) => fillDeviceDescription(adbPath, device)))
+
+  return { available: true, checkedAt, devices, adbPath, error: null }
 }
 
 function normalizeAddress(input: string): string | null {

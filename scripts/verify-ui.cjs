@@ -429,6 +429,10 @@ async function main() {
       '一键配网读取到有线、无线与 Studio USB 调试网络接口'
     )
     check(
+      (await page.locator('.network-interface-row', { hasText: 'p2p-dev-wlan0' }).count()) === 0,
+      'Wi-Fi Direct 虚拟网卡不进入可配置网卡列表'
+    )
+    check(
       (await page.locator('.network-interface-row', { hasText: 'enP4p65s0' }).innerText()).includes(
         'USB 调试网络'
       ),
@@ -444,6 +448,43 @@ async function main() {
     check(
       (rejectedNetworkTarget.error || '').includes('USB ADB'),
       '主进程拒绝使用网络 ADB 目标进行配网'
+    )
+
+    await app.evaluate((_, fixturePath) => {
+      const createRequire = process.getBuiltinModule('node:module').createRequire
+      createRequire(fixturePath)(fixturePath).setNoUsbAttribute(true)
+    }, mockNetworkAdb)
+    await page.locator('.page-head__actions .el-button', { hasText: '刷新板卡' }).click()
+    await page.waitForFunction(
+      () => {
+        const title = document.querySelector('#network-target-title')
+        return title && title.textContent && title.textContent.includes('RDK X5')
+      },
+      undefined,
+      { timeout: 20000 }
+    )
+    await page.waitForSelector('.network-config', { timeout: 20000 })
+    check(
+      (await page.locator('#network-target-title').innerText()).includes('D-Robotics RDK X5'),
+      '缺少 usb 字段的 USB ADB 设备仍被识别为 USB 目标并显示板卡型号'
+    )
+    check(
+      (await page.locator('.network-target__note').count()) === 1 &&
+        (await page.locator('.network-target__note').first().innerText()).includes('网络 ADB 设备'),
+      '只提示真正的网络 ADB 设备，不把 USB 板卡误判为网络 ADB'
+    )
+    await app.evaluate((_, fixturePath) => {
+      const createRequire = process.getBuiltinModule('node:module').createRequire
+      createRequire(fixturePath)(fixturePath).setNoUsbAttribute(false)
+    }, mockNetworkAdb)
+    await page.locator('.page-head__actions .el-button', { hasText: '刷新板卡' }).click()
+    await page.waitForFunction(
+      () => {
+        const title = document.querySelector('#network-target-title')
+        return title && title.textContent && title.textContent.includes('Mock Board')
+      },
+      undefined,
+      { timeout: 20000 }
     )
 
     await page.locator('.wifi-form .network-primary-button').click()

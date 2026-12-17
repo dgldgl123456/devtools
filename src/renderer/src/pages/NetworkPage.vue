@@ -368,6 +368,13 @@
           通道只接受 USB ADB 目标；串口通道不受影响。
         </span>
       </div>
+      <div v-if="!isSerialMode && otherAdbDevices.length" class="network-target__note">
+        <AppIcon name="info" :size="14" />
+        <span>
+          检测到 {{ otherAdbDevices.length }} 台非 USB、非网络的 ADB 设备（例如模拟器），一键配网只接受 USB
+          ADB 目标。
+        </span>
+      </div>
     </section>
 
     <section
@@ -1073,7 +1080,13 @@ export default defineComponent({
     },
     networkAdbDevices(): AdbDevice[] {
       const devices = this.scanResult?.devices ?? []
-      return devices.filter((device) => device.transport !== 'USB')
+      return devices.filter((device) => device.transport === '网络')
+    },
+    otherAdbDevices(): AdbDevice[] {
+      const devices = this.scanResult?.devices ?? []
+      return devices.filter(
+        (device) => device.transport !== 'USB' && device.transport !== '网络'
+      )
     },
     targetDevice(): AdbDevice | null {
       return this.readyUsbDevices.find((device) => device.serial === this.targetSerial) ?? null
