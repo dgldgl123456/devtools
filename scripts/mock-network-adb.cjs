@@ -29,6 +29,7 @@ const state = {
   lastWifiPassword: null,
   wired: false,
   noUsb: false,
+  noUsbAttr: false,
   commands: []
 }
 
@@ -38,7 +39,11 @@ let installed = false
 function fakeDevices() {
   const lines = ['List of devices attached']
   if (!state.noUsb) {
-    lines.push('MOCKUSB001\tdevice usb:1-1 product:MockBoard model:Mock_Board transport_id:1')
+    lines.push(
+      state.noUsbAttr
+        ? 'MOCKUSB001\tdevice transport_id:1'
+        : 'MOCKUSB001\tdevice usb:1-1 product:MockBoard model:Mock_Board transport_id:1'
+    )
   }
   lines.push('127.0.0.1:5555\tdevice product:RemoteBoard model:Remote_Board transport_id:2')
   lines.push('')
@@ -51,6 +56,7 @@ function networkProbe() {
       state.wired ? 'roboparty-ethernet-eth0' : ''
     }`,
     `wlan0:wifi:${state.wifiSsid ? 'connected' : 'disconnected'}:${state.wifiSsid || ''}`,
+    'p2p-dev-wlan0:wifi:disconnected:',
     'enP4p65s0:ethernet:connected:USB-Studio'
   ]
   const ipLines = []
@@ -131,6 +137,13 @@ function handleAdb(args) {
 
   if (args[0] === '-s' && args[2] === 'shell') {
     const script = args[3] || ''
+    if (script.includes('getprop ro.product.model')) {
+      return {
+        ok: true,
+        stdout: 'D-Robotics RDK X5 V1.0\nd-robotics-rdk-x5-v1-0\n',
+        stderr: ''
+      }
+    }
     if (script.includes(MARKERS.nmcli)) {
       return { ok: true, stdout: networkProbe(), stderr: '' }
     }
@@ -255,11 +268,16 @@ function setNoUsbDevices(value) {
   state.noUsb = Boolean(value)
 }
 
+function setNoUsbAttribute(value) {
+  state.noUsbAttr = Boolean(value)
+}
+
 function resetState() {
   state.wifiSsid = null
   state.lastWifiPassword = null
   state.wired = false
   state.noUsb = false
+  state.noUsbAttr = false
   state.commands = []
 }
 
@@ -271,4 +289,12 @@ function executeShell(script) {
   return handleAdb(['-s', 'MOCKUSB001', 'shell', String(script)])
 }
 
-module.exports = { install, restore, getState, setNoUsbDevices, resetState, executeShell }
+module.exports = {
+  install,
+  restore,
+  getState,
+  setNoUsbDevices,
+  setNoUsbAttribute,
+  resetState,
+  executeShell
+}

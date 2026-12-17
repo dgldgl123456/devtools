@@ -1,6 +1,6 @@
 {
   "name": "roboparty-toolchain-assistant",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "RoboParty 工具链助手 · Electron + TypeScript + Vue 3 + Element Plus",
   "main": "./out/main/index.js",
   "author": "RoboParty",

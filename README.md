@@ -34,10 +34,12 @@
 ### 一键配网
 
 - 控制通道二选一：**USB ADB** 或 **板卡调试串口**。两者都在板端执行同一套 `nmcli` 逻辑，不需要给板卡接屏幕。ADB 通道每次都会重新执行 `adb devices -l`，校验 serial、`state=device` 与 `transport=USB`；网络 ADB 目标会被拒绝，避免修改网络时断开调试通道。ADB 返回 `unauthorized` 时改用串口或由镜像预配置 ADB，应用不会绕过 ADB 的安全机制。
+- USB / 网络 ADB 的判定不依赖 `usb:` 字段：部分 Windows 驱动下的板卡（如 RDK X5）`adb devices -l` 只输出序列号、状态与 `transport_id`。TCP 传输的序列号必然是 `主机:端口`，因此按序列号格式判定，网络 ADB 仍然会被拒绝。`devices -l` 缺少 model/product 时会向板端补一次只读 `getprop`，让界面显示板卡型号。
 - 串口：枚举本机 COM 口（USB 转串口排在蓝牙串口之前），默认从 **115200 bps** 开始并自动轮询 115200 / 921600 / 460800 / 230400 / 1500000 / 57600 / 38400 / 19200 / 9600，也可以关闭轮询只用固定波特率。登录账号默认 `root`、密码默认 `robo`，可手动修改或勾选“免密登录”。登录成功后关闭终端回显，命令通过带随机标记的帧回传结果；配置 Wi-Fi 导致 ADB 或网络断开时，串口会话仍可继续回读 IPv4。串口登录密码不写入本机日志，登录成功后清空。
 - 串口参数参考地瓜官方文档：[RDK X5 硬件简介](https://developer.d-robotics.cc/rdk_x_doc/Quick_start/hardware_introduction/rdk_x5)（RDK X5 调试口 115200 8N1，RDK X5 Module 921600 8N1）与[远程登录](https://developer.d-robotics.cc/rdk_x_doc/Quick_start/remote_login)（手册示例为 `root` / `root`）。不同镜像的默认密码可能不同，界面中可手动修改。
 - 依赖板端 NetworkManager（`nmcli`）与 `iproute2`。页面展示 OS、nmcli 版本、当前权限、以太网/无线网卡、IPv4 与网关；缺失 nmcli、服务未运行或权限不足时给出明确说明。
 - 有线：针对所选以太网卡创建或更新 `roboparty-ethernet-<ifname>` 连接，IPv4 使用 DHCP，并启用自动连接。
+- NetworkManager 的 Wi-Fi Direct 虚拟网卡（`p2p-dev-*`）不会出现在可配置网卡列表里，避免选到无法连接的设备。
 - 页面会标记 Studio 常见的 USB 调试网络候选（例如 `enP4p65s0` / `192.168.137.x`）。多块有线网卡时不会自动替用户选择，识别为 USB 调试网络的单独网卡也不会被默认选中，避免误改 Studio 调试链路。
 - Wi-Fi：支持扫描附近网络、手动输入隐藏 SSID、切换密码明文、识别企业 802.1X 与 WEP 为暂不支持；成功连接后回读 IPv4/网关。Wi-Fi 密码只用于本次下发，不写入本机操作日志，连接成功或切换网络后清空密码输入；板端 NetworkManager 会保存连接配置以便重启后自动连接。
 - 表单提交后校验，错误摘要使用 `role="alert"` 并接收焦点，字段保留内联错误；异步操作期间按钮显示 loading 并禁用。Wi-Fi 扫描与连接结果使用 GSAP 的轻微 stagger 入场，并通过 `gsap.matchMedia` 响应 `prefers-reduced-motion`。
@@ -110,7 +112,7 @@ npm start
 
 当前版本已生成的 Windows 产物：
 
-- `release/RoboParty-Toolchain-0.5.0-x64.exe`：NSIS 安装包，支持选择安装目录
+- `release/RoboParty-Toolchain-0.5.1-x64.exe`：NSIS 安装包，支持选择安装目录
 - `release/SHA256SUMS.txt`：安装包 SHA-256 校验值
 - `release/win-unpacked/RoboParty Toolchain.exe`：免安装的解压目录版本
 
@@ -207,7 +209,7 @@ Windows 下应用默认把日志、报告和设置写到 `%APPDATA%\RoboParty To
 npm run test:ui
 ```
 
-该脚本使用隔离的 `artifacts/test-profile` 启动构建后的 Electron 45 应用，共 73 项检查，覆盖：侧边栏 14 个入口、Studio Logo、品牌主蓝令牌与主按钮、环境诊断、保存报告、报告预览、操作日志、ADB 扫描、规划弹窗、3D 示例模型、关节滑条/姿态复制/显示开关、重新加载保留姿态、页面切换保留模型、真实 URDF（STL + package://）、OBJ 网格、固件文件 SHA-256/计划/归档、一键配网（模拟 USB ADB：无 USB 空状态、USB-only 校验、Wi-Fi 扫描、密码校验、日志脱敏、有线 DHCP、多网卡确认、USB 调试网络识别；模拟调试串口：表单校验、密码错误提示、默认 115200 登录、串口 Wi-Fi 配网、断开重连、自动轮询到 921600、免密登录）、设置持久化、关于页与 console 错误检查。测试结束后可以删除 `artifacts/`。
+该脚本使用隔离的 `artifacts/test-profile` 启动构建后的 Electron 45 应用，共 76 项检查，覆盖：侧边栏 14 个入口、Studio Logo、品牌主蓝令牌与主按钮、环境诊断、保存报告、报告预览、操作日志、ADB 扫描、规划弹窗、3D 示例模型、关节滑条/姿态复制/显示开关、重新加载保留姿态、页面切换保留模型、真实 URDF（STL + package://）、OBJ 网格、固件文件 SHA-256/计划/归档、一键配网（模拟 USB ADB：无 USB 空状态、USB-only 校验、缺少 `usb:` 字段的设备识别、Wi-Fi Direct 虚拟网卡过滤、Wi-Fi 扫描、密码校验、日志脱敏、有线 DHCP、多网卡确认、USB 调试网络识别；模拟调试串口：表单校验、密码错误提示、默认 115200 登录、串口 Wi-Fi 配网、断开重连、自动轮询到 921600、免密登录）、设置持久化、关于页与 console 错误检查。测试结束后可以删除 `artifacts/`。
 
 ## 已知范围
 
@@ -215,8 +217,8 @@ npm run test:ui
 - 没有接入 Studio 的真实操作执行器、更新网关或板端 `robopi-tui`。
 - 3D 页只读取本地 URDF 与资源，不访问远程模型或网络贴图；位于其他磁盘的网格不会被映射。DAE 内部引用的相对贴图需要位于当前模型资源目录树内。
 - 3D 页的关节、相机和姿态都只在渲染端，不会同步给设备或 Studio。
-- 当前没有连接真实硬件，ADB 扫描仅在存在 `adb` 的机器上实际执行。
-- 一键配网依赖板端 NetworkManager（`nmcli`）；当前环境的配网端到端测试使用模拟 ADB 与模拟串口，真实板卡仍需在硬件上验证。
+- ADB 扫描依赖本机 `adb`；没有安装 Android Platform Tools 的机器会提示环境缺失。
+- 一键配网依赖板端 NetworkManager（`nmcli`）。USB ADB 通道已在真实 RDK X5 上验证设备识别、状态读取与 Wi-Fi 扫描；有线/Wi-Fi 的实际下发以及串口通道仍只在模拟环境验证，未在真实硬件上执行。
 - 一键配网暂不支持静态 IP、企业 802.1X 与 WEP；ADB 通道会拒绝网络 ADB 目标。
 - 串口通道只在配网页面内使用，不提供交互式终端；自动波特率轮询最多尝试 9 个常用波特率，每个波特率等待约 1.6 秒。
 - 项目面向 Windows x64；品牌资源来自本机 Studio 项目，使用时应遵循对应项目的品牌与素材约定。

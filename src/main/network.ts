@@ -217,6 +217,8 @@ function parseInterfaces(
     const name = fields[0].trim()
     const type = interfaceType(fields[1])
     if (!name || !type || type === 'other') continue
+    // NetworkManager 的 Wi-Fi Direct 虚拟设备（p2p-dev-*）不能用于连接网络。
+    if (name.startsWith('p2p-dev-')) continue
     if (seen.has(name)) continue
     seen.add(name)
     const state = interfaceState(fields[2])
@@ -452,8 +454,11 @@ async function resolveUsbTarget(serialInput: string): Promise<UsbTarget> {
 
   const device = scan.devices.find((item) => item.serial === serial)
   if (!device) throw new Error('未找到目标板卡，请刷新板卡列表。')
-  if (device.transport !== 'USB') {
+  if (device.transport === '网络' || /^[^\s:]+:\d{1,5}$/.test(serial)) {
     throw new Error('一键配网的 ADB 通道仅支持 USB ADB；请改用调试串口。')
+  }
+  if (device.transport !== 'USB') {
+    throw new Error('目标不是 USB ADB 设备（如模拟器），一键配网仅支持 USB ADB；请改用调试串口。')
   }
   if (device.state !== 'device') {
     const label =
