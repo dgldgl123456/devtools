@@ -1,0 +1,473 @@
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, shell } from 'electron'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync } from 'node:fs'
+import { mkdir, stat } from 'node:fs/promises'
+import { basename, extname, join, resolve } from 'node:path'
+import type {
+  AppInfo,
+  AppSettings,
+  BoardWifiConnectRequest,
+  BoardWiredConnectRequest,
+  FileFilterOption,
+  ModelSessionRequest,
+  PickedFile,
+  SaveReportPayload
+} from '../shared/types'
+import { connectAdb, disconnectAdb, scanAdbDevices } from './devices'
+import { probeEnvironment } from './environment'
+import { appendLog, clearLogs, logsDirectory, logFilePath, readLogs } from './logger'
+import {
+  handleModelProtocol,
+  MODEL_SCHEME,
+  readModelFile,
+  registerModelSession
+} from './models'
+import {
+  connectBoardWifi,
+  connectBoardWired,
+  getBoardNetworkStatus,
+  scanBoardWifi
+} from './network'
+import {
+  deleteReport,
+  ensureReportPath,
+  listReports,
+  readReport,
+  reportsDirectory,
+  saveReport
+} from './reports'
+import { readSettings, settingsFilePath, writeSettings } from './settings'
+
+let mainWindow: BrowserWindow | null = null
+
+const APP_NAME = 'RoboParty 工具链助手'
+const isDev = !app.isPackaged
+
+app.setName('RoboParty Toolchain')
+
+// Allows automated UI checks and portable runs to use an isolated data profile.
+if (process.env.RP_TOOLCHAIN_USER_DATA) {
+  app.setPath('userData', resolve(process.env.RP_TOOLCHAIN_USER_DATA))
+}
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: MODEL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
+    }
+  }
+])
+
+function sanitizeFilters(filters: unknown): FileFilterOption[] | undefined {
+  if (!Array.isArray(filters)) return undefined
+  const sanitized = filters
+    .filter((filter): filter is FileFilterOption => {
+      return (
+        !!filter &&
+        typeof filter === 'object' &&
+        typeof (filter as FileFilterOption).name === 'string'
+      )
+    })
+    .map((filter) => ({
+      name: filter.name.slice(0, 60),
+      extensions: Array.isArray(filter.extensions)
+        ? filter.extensions
+            .map((extension) => String(extension).replace(/^\./, '').trim())
+            .filter(Boolean)
+            .slice(0, 12)
+        : []
+    }))
+    .filter((filter) => filter.extensions.length > 0)
+  return sanitized.length ? sanitized : undefined
+}
+
+function hashFileSha256(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(filePath)
+    stream.on('error', reject)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('end', () => resolve(hash.digest('hex')))
+  })
+}
+
+function externalUrlIsSafe(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('app:info', async (): Promise<AppInfo> => {
+    const settings = await readSettings()
+    return {
+      name: APP_NAME,
+      version: app.getVersion(),
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      arch: process.arch,
+      versions: {
+        electron: process.versions.electron,
+        chrome: process.versions.chrome,
+        node: process.versions.node,
+        v8: process.versions.v8
+      },
+      paths: {
+        userData: app.getPath('userData'),
+        logs: logsDirectory(),
+        reports: reportsDirectory(),
+        settings: settingsFilePath(),
+        workspace: settings.workspacePath
+      },
+      appPath: app.getAppPath()
+    }
+  })
+
+  ipcMain.handle('env:probe', async () => {
+    try {
+      const report = await probeEnvironment()
+      const missing = report.tools
+        .filter((tool) => tool.required && tool.status !== 'ready')
+        .map((tool) => tool.name)
+      await appendLog({
+        level: missing.length ? 'warn' : 'success',
+        scope: 'env',
+        message: `环境诊断完成：必装 ${report.requiredReady}/${report.requiredTotal}，可选 ${report.optionalReady}/${report.optionalTotal}`,
+        detail: missing.length
+          ? `待处理：${missing.join('、')}`
+          : `核心工具链已就绪，健康度 ${report.score}%`
+      })
+      return report
+    } catch (error) {
+      await appendLog({
+        level: 'error',
+        scope: 'env',
+        message: '环境诊断执行失败',
+        detail: String(error)
+      })
+      throw error
+    }
+  })
+
+  ipcMain.handle('devices:scan-adb', async () => {
+    const result = await scanAdbDevices()
+    if (!result.available) {
+      await appendLog({
+        level: 'warn',
+        scope: 'adb',
+        message: 'ADB 扫描未执行：未找到 adb',
+        detail: result.error || ''
+      })
+    } else if (result.error) {
+      await appendLog({
+        level: 'error',
+        scope: 'adb',
+        message: 'ADB 设备扫描失败',
+        detail: result.error
+      })
+    } else {
+      await appendLog({
+        level: 'info',
+        scope: 'adb',
+        message: `ADB 扫描完成：发现 ${result.devices.length} 台设备`,
+        detail: result.devices.map((device) => `${device.serial} (${device.state})`).join('、')
+      })
+    }
+    return result
+  })
+
+  ipcMain.handle('devices:connect-adb', async (_event, address: string) => {
+    const result = await connectAdb(address)
+    await appendLog({
+      level: result.ok ? 'success' : 'warn',
+      scope: 'adb',
+      message: result.ok ? 'ADB 网络连接成功' : 'ADB 网络连接失败',
+      detail: result.message
+    })
+    return result
+  })
+
+  ipcMain.handle('devices:disconnect-adb', async (_event, address?: string) => {
+    const result = await disconnectAdb(address)
+    await appendLog({
+      level: result.ok ? 'info' : 'warn',
+      scope: 'adb',
+      message: result.ok ? 'ADB 连接已断开' : 'ADB 断开失败',
+      detail: result.message
+    })
+    return result
+  })
+
+  ipcMain.handle('network:status', async (_event, serial: string) => {
+    return getBoardNetworkStatus(serial)
+  })
+
+  ipcMain.handle('network:scan-wifi', async (_event, serial: string, interfaceName?: string) => {
+    return scanBoardWifi(serial, interfaceName)
+  })
+
+  ipcMain.handle('network:connect-wired', async (_event, request: BoardWiredConnectRequest) => {
+    return connectBoardWired(request)
+  })
+
+  ipcMain.handle('network:connect-wifi', async (_event, request: BoardWifiConnectRequest) => {
+    return connectBoardWifi(request)
+  })
+
+  ipcMain.handle('dialog:pick-file', async (_event, filters?: unknown): Promise<PickedFile | null> => {
+    const owner = BrowserWindow.getFocusedWindow() ?? mainWindow
+    if (!owner) return null
+    const result = await dialog.showOpenDialog(owner, {
+      title: '选择文件',
+      properties: ['openFile'],
+      filters: sanitizeFilters(filters)
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    const filePath = result.filePaths[0]
+    const info = await stat(filePath)
+    const name = basename(filePath)
+    return {
+      path: filePath,
+      name,
+      extension: extname(name).replace(/^\./, '').toLowerCase(),
+      size: info.size,
+      modifiedAt: info.mtime.toISOString()
+    }
+  })
+
+  ipcMain.handle('dialog:pick-directory', async (): Promise<string | null> => {
+    const owner = BrowserWindow.getFocusedWindow() ?? mainWindow
+    if (!owner) return null
+    const result = await dialog.showOpenDialog(owner, {
+      title: '选择目录',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return result.filePaths[0]
+  })
+
+  ipcMain.handle('file:hash', async (_event, filePath: string): Promise<string> => {
+    if (typeof filePath !== 'string' || !filePath) throw new Error('文件路径为空')
+    const digest = await hashFileSha256(filePath)
+    await appendLog({
+      level: 'info',
+      scope: 'file',
+      message: '文件 SHA-256 计算完成',
+      detail: `${basename(filePath)} · ${digest}`
+    })
+    return digest
+  })
+
+  ipcMain.handle('model:read-file', async (_event, filePath: string) => {
+    return readModelFile(filePath)
+  })
+
+  ipcMain.handle('model:create-session', async (_event, request: ModelSessionRequest) => {
+    try {
+      const session = await registerModelSession(request)
+      const resolved = session.assets.filter((asset) => asset.url).length
+      await appendLog({
+        level: session.assets.some((asset) => !asset.url) ? 'warn' : 'success',
+        scope: 'model3d',
+        message: `3D 模型资源已注册：${resolved}/${session.assets.length} 个可读取资源`,
+        detail: session.warnings.length
+          ? session.warnings.slice(0, 6).join('；')
+          : 'URDF 与本地资源已交由渲染端加载'
+      })
+      return session
+    } catch (error) {
+      await appendLog({
+        level: 'error',
+        scope: 'model3d',
+        message: '3D 模型资源注册失败',
+        detail: String(error)
+      })
+      throw error
+    }
+  })
+
+  ipcMain.handle('settings:read', async (): Promise<AppSettings> => {
+    return readSettings()
+  })
+
+  ipcMain.handle('settings:write', async (_event, settings: AppSettings): Promise<AppSettings> => {
+    return writeSettings(settings)
+  })
+
+  ipcMain.handle('logs:list', async (_event, limit?: number) => {
+    const settings = await readSettings()
+    return readLogs(limit, settings.logRetentionDays)
+  })
+
+  ipcMain.handle('logs:clear', async () => {
+    await clearLogs()
+    await appendLog({
+      level: 'info',
+      scope: 'logs',
+      message: '操作日志已清空'
+    })
+  })
+
+  ipcMain.handle('reports:list', async () => {
+    return listReports()
+  })
+
+  ipcMain.handle('reports:read', async (_event, filePath: string) => {
+    return readReport(filePath)
+  })
+
+  ipcMain.handle('reports:save', async (_event, payload: SaveReportPayload) => {
+    const record = await saveReport(payload)
+    await appendLog({
+      level: 'success',
+      scope: 'reports',
+      message: `报告已归档：${record.name}`,
+      detail: record.filePath
+    })
+    return record
+  })
+
+  ipcMain.handle('reports:open', async (_event, filePath: string) => {
+    const target = ensureReportPath(filePath)
+    const error = await shell.openPath(target)
+    if (error) throw new Error(error)
+  })
+
+  ipcMain.handle('reports:reveal', async (_event, filePath: string) => {
+    const target = ensureReportPath(filePath)
+    shell.showItemInFolder(target)
+  })
+
+  ipcMain.handle('reports:delete', async (_event, filePath: string) => {
+    const target = ensureReportPath(filePath)
+    await deleteReport(target)
+    await appendLog({
+      level: 'info',
+      scope: 'reports',
+      message: `报告已删除：${basename(target)}`
+    })
+  })
+
+  ipcMain.handle('shell:open-external', async (_event, url: string) => {
+    if (typeof url !== 'string' || !externalUrlIsSafe(url)) {
+      throw new Error('已阻止不安全的链接')
+    }
+    await shell.openExternal(url)
+  })
+
+  ipcMain.handle('shell:open-path', async (_event, target: string) => {
+    if (typeof target !== 'string' || !target.trim()) return '路径为空'
+    if (!existsSync(target)) return '路径不存在'
+    return shell.openPath(target)
+  })
+
+  ipcMain.handle('clipboard:write', async (_event, text: string) => {
+    clipboard.writeText(String(text ?? ''))
+  })
+}
+
+function createWindow(): void {
+  const iconPath = join(__dirname, '../../resources/icon.png')
+  const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 1180,
+    minHeight: 720,
+    show: false,
+    center: true,
+    title: APP_NAME,
+    backgroundColor: '#F5F7FC',
+    autoHideMenuBar: true,
+    icon: existsSync(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false
+    }
+  })
+
+  mainWindow.on('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (externalUrlIsSafe(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url === mainWindow?.webContents.getURL()) return
+    if (rendererUrl && url.startsWith(rendererUrl)) return
+    event.preventDefault()
+  })
+
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return
+    if (input.key === 'F12') {
+      mainWindow?.webContents.toggleDevTools()
+      event.preventDefault()
+    }
+    if (isDev && input.key === 'F5') {
+      mainWindow?.webContents.reload()
+      event.preventDefault()
+    }
+  })
+
+  if (isDev && rendererUrl) {
+    void mainWindow.loadURL(rendererUrl)
+  } else {
+    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+const hasSingleInstanceLock = app.requestSingleInstanceLock()
+
+if (!hasSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  })
+
+  app.whenReady().then(async () => {
+    app.setAppUserModelId('com.roboparty.toolchain')
+    Menu.setApplicationMenu(null)
+    protocol.handle(MODEL_SCHEME, handleModelProtocol)
+    await mkdir(logsDirectory(), { recursive: true }).catch(() => undefined)
+    registerIpcHandlers()
+    createWindow()
+    await appendLog({
+      level: 'info',
+      scope: 'app',
+      message: `${APP_NAME} 启动`,
+      detail: `v${app.getVersion()} · Electron ${process.versions.electron} · ${process.platform}-${process.arch}`
+    })
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}

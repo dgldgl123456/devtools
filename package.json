@@ -1,0 +1,91 @@
+{
+  "name": "roboparty-toolchain-assistant",
+  "version": "0.4.0",
+  "description": "RoboParty 工具链助手 · Electron + TypeScript + Vue 3 + Element Plus",
+  "main": "./out/main/index.js",
+  "author": "RoboParty",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "start": "electron-vite preview",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "build": "npm run typecheck && electron-vite build",
+    "test:ui": "npm run build && node scripts/verify-ui.cjs",
+    "package": "npm run build && electron-builder --dir",
+    "dist": "npm run build && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "element-plus": "2.14.9",
+    "gsap": "3.15.1",
+    "three": "0.187.0",
+    "urdf-loader": "0.13.1",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-vue": "6.1.1",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "playwright-core": "1.66.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  },
+  "build": {
+    "appId": "com.roboparty.toolchain",
+    "productName": "RoboParty Toolchain",
+    "copyright": "Copyright © 2026 RoboParty",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "extraResources": [
+      {
+        "from": "THIRD-PARTY-NOTICES.md",
+        "to": "THIRD-PARTY-NOTICES.md"
+      },
+      {
+        "from": "docs/licenses",
+        "to": "licenses"
+      }
+    ],
+    "files": [
+      "out/**/*",
+      "resources/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "RoboParty-Toolchain-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "RoboParty 工具链助手",
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "language": "2052"
+    }
+  }
+}
