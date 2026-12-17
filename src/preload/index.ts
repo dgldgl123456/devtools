@@ -19,6 +19,9 @@ import type {
   ReportDocument,
   ReportRecord,
   SaveReportPayload,
+  SerialConnectRequest,
+  SerialWiredConnectRequest,
+  SerialWifiConnectRequest,
   ToolchainApi
 } from '../shared/types'
 
@@ -38,6 +41,19 @@ const api: ToolchainApi = {
     ipcRenderer.invoke('network:connect-wired', request),
   connectBoardWifi: (request: BoardWifiConnectRequest): Promise<BoardNetworkApplyResult> =>
     ipcRenderer.invoke('network:connect-wifi', request),
+  listSerialPorts: () => ipcRenderer.invoke('network:serial-ports'),
+  connectSerialConsole: (request: SerialConnectRequest) =>
+    ipcRenderer.invoke('network:serial-open', request),
+  closeSerialConsole: (sessionId: string): Promise<void> =>
+    ipcRenderer.invoke('network:serial-close', sessionId),
+  getSerialNetworkStatus: (sessionId: string): Promise<BoardNetworkStatus> =>
+    ipcRenderer.invoke('network:serial-status', sessionId),
+  scanSerialWifi: (sessionId: string, interfaceName?: string): Promise<BoardWifiScanResult> =>
+    ipcRenderer.invoke('network:serial-scan-wifi', sessionId, interfaceName),
+  connectSerialWired: (request: SerialWiredConnectRequest): Promise<BoardNetworkApplyResult> =>
+    ipcRenderer.invoke('network:serial-connect-wired', request),
+  connectSerialWifi: (request: SerialWifiConnectRequest): Promise<BoardNetworkApplyResult> =>
+    ipcRenderer.invoke('network:serial-connect-wifi', request),
   pickFile: (filters?: FileFilterOption[]): Promise<PickedFile | null> =>
     ipcRenderer.invoke('dialog:pick-file', filters),
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke('dialog:pick-directory'),

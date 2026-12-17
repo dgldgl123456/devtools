@@ -8,10 +8,20 @@ import type {
   BoardWifiConnectRequest,
   BoardWifiNetwork,
   BoardWifiScanResult,
-  BoardWiredConnectRequest
+  BoardWiredConnectRequest,
+  SerialConnectRequest,
+  SerialConnectResult,
+  SerialWifiConnectRequest,
+  SerialWiredConnectRequest
 } from '../shared/types'
 import { scanAdbDevices, runAdb, type AdbCommandResult } from './devices'
 import { appendLog } from './logger'
+import {
+  closeSerialSession,
+  getSerialSessionSummary,
+  openSerialSession,
+  serialExec
+} from './serial'
 
 const PROBE_MARKERS = {
   nmcli: '__RPNET_NMCLI__',
@@ -34,6 +44,12 @@ const IP_WAIT_TIMEOUT_MS = 20000
 interface UsbTarget {
   adbPath: string
   device: AdbDevice
+}
+
+interface NetworkShell {
+  kind: 'adb' | 'serial'
+  label: string
+  exec(script: string, timeoutMs: number): Promise<AdbCommandResult>
 }
 
 function nowIso(): string {
@@ -227,6 +243,8 @@ function buildProbeScript(): string {
   return [
     'export LC_ALL=C',
     'export NO_COLOR=1',
+    'export TERM=dumb',
+    'export PAGER=cat',
     `echo ${PROBE_MARKERS.nmcli}`,
     'command -v nmcli 2>/dev/null || echo MISSING',
     `echo ${PROBE_MARKERS.version}`,
@@ -434,34 +452,52 @@ async function resolveUsbTarget(serialInput: string): Promise<UsbTarget> {
 
   const device = scan.devices.find((item) => item.serial === serial)
   if (!device) throw new Error('未找到目标板卡，请刷新板卡列表。')
-  if (device.transport !== 'USB') throw new Error('一键配网仅支持通过 USB ADB 连接的板卡。')
+  if (device.transport !== 'USB') {
+    throw new Error('一键配网的 ADB 通道仅支持 USB ADB；请改用调试串口。')
+  }
   if (device.state !== 'device') {
     const label =
       device.state === 'unauthorized'
-        ? '等待 USB 调试授权'
+        ? 'ADB 未授权（unauthorized）'
         : device.state === 'offline'
           ? '设备离线'
           : device.state
-    throw new Error(`目标板卡尚未就绪（${label}）。`)
+    throw new Error(`目标板卡尚未就绪（${label}）。可改用调试串口。`)
   }
   return { adbPath: scan.adbPath, device }
 }
 
-async function adbShell(
-  adbPath: string,
-  serial: string,
-  script: string,
-  timeout = 20000
-): Promise<AdbCommandResult> {
-  return runAdb(adbPath, ['-s', serial, 'shell', script], timeout)
+function adbNetworkShell(adbPath: string, serial: string): NetworkShell {
+  return {
+    kind: 'adb',
+    label: serial,
+    exec(script: string, timeoutMs: number): Promise<AdbCommandResult> {
+      const wrapped = `__rpx_net_exec() { ${script}; }; __rpx_net_exec; exit $?`
+      return runAdb(adbPath, ['-s', serial, 'shell', wrapped], timeoutMs)
+    }
+  }
 }
 
-async function probeBoardNetwork(adbPath: string, serial: string): Promise<BoardNetworkStatus> {
-  const result = await adbShell(adbPath, serial, buildProbeScript(), 20000)
+function serialNetworkShell(sessionId: string, label: string): NetworkShell {
+  return {
+    kind: 'serial',
+    label,
+    exec(script: string, timeoutMs: number): Promise<AdbCommandResult> {
+      return serialExec(sessionId, script, timeoutMs)
+    }
+  }
+}
+
+function shellDescription(shell: NetworkShell): string {
+  return shell.kind === 'serial' ? '串口控制台' : 'USB ADB'
+}
+
+async function probeBoardNetwork(shell: NetworkShell): Promise<BoardNetworkStatus> {
+  const result = await shell.exec(buildProbeScript(), 20000)
   if (!result.ok) {
     throw new Error(describeFailure(result, '无法读取板端网络状态'))
   }
-  const status = parseNetworkProbe(serial, result.stdout)
+  const status = parseNetworkProbe(shell.label, result.stdout)
   if (!status.nmcliAvailable && !status.ipAvailable) {
     throw new Error(
       '板端网络探测失败：未检测到 nmcli 和 ip 命令。请确认板端系统使用 NetworkManager。'
@@ -568,8 +604,7 @@ function hasInterfaceIp(output: string): boolean {
 }
 
 async function waitForInterfaceIp(
-  adbPath: string,
-  serial: string,
+  shell: NetworkShell,
   interfaceName: string
 ): Promise<boolean> {
   const started = Date.now()
@@ -577,7 +612,7 @@ async function waitForInterfaceIp(
     const script = `LC_ALL=C ip -4 -o addr show dev ${shellQuote(
       interfaceName
     )} scope global 2>/dev/null`
-    const result = await adbShell(adbPath, serial, script, 8000)
+    const result = await shell.exec(script, 8000)
     if (result.ok && hasInterfaceIp(result.stdout)) return true
     await delay(1000)
   }
@@ -624,20 +659,76 @@ export async function getBoardNetworkStatus(serialInput: string): Promise<BoardN
   const serial = String(serialInput ?? '').trim()
   try {
     const target = await resolveUsbTarget(serial)
-    return await probeBoardNetwork(target.adbPath, serial)
+    return await probeBoardNetwork(adbNetworkShell(target.adbPath, serial))
   } catch (error) {
     return emptyStatus(serial, errorMessage(error))
   }
 }
 
-export async function scanBoardWifi(
-  serialInput: string,
+export async function getSerialNetworkStatus(sessionIdInput: string): Promise<BoardNetworkStatus> {
+  const sessionId = String(sessionIdInput ?? '').trim()
+  const summary = getSerialSessionSummary(sessionId)
+  if (!summary) return emptyStatus(sessionId, '串口会话已关闭，请重新连接串口。')
+  try {
+    return await probeBoardNetwork(serialNetworkShell(sessionId, summary.path))
+  } catch (error) {
+    return emptyStatus(summary.path, errorMessage(error))
+  }
+}
+
+export async function connectSerialConsole(
+  request: SerialConnectRequest
+): Promise<SerialConnectResult> {
+  let opened: SerialConnectResult
+  try {
+    opened = await openSerialSession(request)
+  } catch (error) {
+    opened = { ok: false, message: errorMessage(error), session: null, status: null }
+  }
+  if (!opened.ok || !opened.session) {
+    await logNetwork(
+      'warn',
+      `串口控制台连接失败：${opened.message}`,
+      String(request?.path ?? '').trim() || undefined
+    )
+    return opened
+  }
+
+  const session = opened.session
+  await logNetwork(
+    'info',
+    `串口控制台已登录：${session.path} @ ${session.baudRate} bps`,
+    session.path
+  )
+  try {
+    const status = await probeBoardNetwork(
+      serialNetworkShell(session.sessionId, session.path)
+    )
+    return { ...opened, status }
+  } catch (error) {
+    const message = errorMessage(error)
+    await closeSerialSession(session.sessionId)
+    await logNetwork(
+      'warn',
+      `串口已登录，但无法读取板端网络状态：${message}`,
+      session.path
+    )
+    return {
+      ok: false,
+      message: `串口已登录，但无法读取板端网络状态：${message}`,
+      session: null,
+      status: null
+    }
+  }
+}
+
+async function scanWifiWithShell(
+  shell: NetworkShell,
   interfaceName?: string
 ): Promise<BoardWifiScanResult> {
-  const serial = String(serialInput ?? '').trim()
+  const serial = shell.label
   try {
-    const target = await resolveUsbTarget(serial)
-    const status = await probeBoardNetwork(target.adbPath, serial)
+    const status = await probeBoardNetwork(shell)
     if (status.error) {
       return {
         ...emptyScan(serial, status.error),
@@ -654,16 +745,18 @@ export async function scanBoardWifi(
       [
         'export LC_ALL=C',
         'export NO_COLOR=1',
+        'export TERM=dumb',
+        'export PAGER=cat',
         `${prefix}nmcli radio wifi on >/dev/null 2>&1 || true`,
         `${prefix}nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list ifname ${iface}${
           rescan ? ' --rescan yes' : ''
         } 2>&1`
       ].join('; ')
 
-    let result = await adbShell(target.adbPath, serial, makeScript(true), 45000)
+    let result = await shell.exec(makeScript(true), 45000)
     let usingCache = false
     if (!result.ok || /^Error:/m.test(cleanOutput([result.stderr, result.stdout].join('\n')))) {
-      const cached = await adbShell(target.adbPath, serial, makeScript(false), 30000)
+      const cached = await shell.exec(makeScript(false), 30000)
       if (cached.ok) {
         result = cached
         usingCache = true
@@ -691,15 +784,37 @@ export async function scanBoardWifi(
   }
 }
 
-export async function connectBoardWired(
-  request: BoardWiredConnectRequest
-): Promise<BoardNetworkApplyResult> {
-  const serial = String(request?.serial ?? '').trim()
-  let interfaceName = String(request?.interfaceName ?? '').trim() || null
-  let status: BoardNetworkStatus | null = null
+export async function scanBoardWifi(
+  serialInput: string,
+  interfaceName?: string
+): Promise<BoardWifiScanResult> {
+  const serial = String(serialInput ?? '').trim()
   try {
     const target = await resolveUsbTarget(serial)
-    status = await probeBoardNetwork(target.adbPath, serial)
+    return await scanWifiWithShell(adbNetworkShell(target.adbPath, serial), interfaceName)
+  } catch (error) {
+    return emptyScan(serial, errorMessage(error))
+  }
+}
+
+export async function scanSerialWifi(
+  sessionId: string,
+  interfaceName?: string
+): Promise<BoardWifiScanResult> {
+  const summary = getSerialSessionSummary(sessionId)
+  if (!summary) return emptyScan(sessionId, '串口会话已关闭，请重新连接串口。')
+  return scanWifiWithShell(serialNetworkShell(sessionId, summary.path), interfaceName)
+}
+
+async function connectWiredWithShell(
+  shell: NetworkShell,
+  requestedInterfaceName?: string
+): Promise<BoardNetworkApplyResult> {
+  const serial = shell.label
+  let interfaceName = String(requestedInterfaceName ?? '').trim() || null
+  let status: BoardNetworkStatus | null = null
+  try {
+    status = await probeBoardNetwork(shell)
     if (status.error) {
       return finalizeResult(false, status.error, serial, interfaceName, status)
     }
@@ -712,30 +827,32 @@ export async function connectBoardWired(
     const quotedProfile = shellQuote(profile)
     const quotedIface = shellQuote(adapter.name)
     const show = `${prefix}nmcli -t -f NAME connection show "$NAME" >/dev/null 2>&1`
-    const modify = `${prefix}nmcli --wait 30 connection modify "$NAME" ipv4.method auto connection.autoconnect yes 2>&1 || exit 21`
-    const add = `${prefix}nmcli --wait 30 connection add type ethernet con-name "$NAME" ifname "$IF" ipv4.method auto connection.autoconnect yes 2>&1 || exit 22`
-    const up = `${prefix}nmcli --wait 30 connection up "$NAME" ifname "$IF" 2>&1 || exit 23`
+    const modify = `${prefix}nmcli --wait 30 connection modify "$NAME" ipv4.method auto connection.autoconnect yes 2>&1 || return 21`
+    const add = `${prefix}nmcli --wait 30 connection add type ethernet con-name "$NAME" ifname "$IF" ipv4.method auto connection.autoconnect yes 2>&1 || return 22`
+    const up = `${prefix}nmcli --wait 30 connection up "$NAME" ifname "$IF" 2>&1 || return 23`
     const script = [
       'export LC_ALL=C',
       'export NO_COLOR=1',
+      'export TERM=dumb',
+      'export PAGER=cat',
       `NAME=${quotedProfile}`,
       `IF=${quotedIface}`,
       `if ${show}; then ${modify}; else ${add}; fi`,
       up
     ].join('; ')
 
-    await logNetwork('info', `开始通过 USB ADB 配置有线网络：${adapter.name}`, serial)
-    const result = await adbShell(target.adbPath, serial, script, 60000)
+    await logNetwork('info', `开始通过 ${shellDescription(shell)} 配置有线网络：${adapter.name}`, serial)
+    const result = await shell.exec(script, 60000)
     const output = cleanOutput([result.stderr, result.stdout].filter(Boolean).join('\n'))
     if (!result.ok || /^Error:/m.test(output)) {
       const message = describeFailure(result, '有线网络连接失败')
       await logNetwork('warn', `有线网络连接失败：${message}`, serial)
-      const latest = await probeBoardNetwork(target.adbPath, serial).catch(() => null)
+      const latest = await probeBoardNetwork(shell).catch(() => null)
       return finalizeResult(false, message, serial, adapter.name, latest ?? status)
     }
 
-    const gotIp = await waitForInterfaceIp(target.adbPath, serial, adapter.name)
-    const latest = await probeBoardNetwork(target.adbPath, serial).catch(() => null)
+    const gotIp = await waitForInterfaceIp(shell, adapter.name)
+    const latest = await probeBoardNetwork(shell).catch(() => null)
     if (!gotIp) {
       const message = '有线连接已激活，但 20 秒内未获取到 IPv4 地址；请检查网线和 DHCP 服务。'
       await logNetwork('warn', '有线连接未获取到 IPv4', serial)
@@ -752,24 +869,57 @@ export async function connectBoardWired(
   }
 }
 
-export async function connectBoardWifi(
-  request: BoardWifiConnectRequest
+export async function connectBoardWired(
+  request: BoardWiredConnectRequest
 ): Promise<BoardNetworkApplyResult> {
   const serial = String(request?.serial ?? '').trim()
-  const ssid = String(request?.ssid ?? '')
-  const password = String(request?.password ?? '')
-  const hidden = Boolean(request?.hidden)
-  let interfaceName = String(request?.interfaceName ?? '').trim() || null
+  try {
+    const target = await resolveUsbTarget(serial)
+    return await connectWiredWithShell(
+      adbNetworkShell(target.adbPath, serial),
+      request?.interfaceName
+    )
+  } catch (error) {
+    const message = errorMessage(error)
+    await logNetwork('warn', `有线网络配置失败：${message}`, serial || undefined)
+    return finalizeResult(false, message, serial, request?.interfaceName?.trim() || null, null)
+  }
+}
+
+export async function connectSerialWired(
+  request: SerialWiredConnectRequest
+): Promise<BoardNetworkApplyResult> {
+  const sessionId = String(request?.sessionId ?? '').trim()
+  const summary = getSerialSessionSummary(sessionId)
+  if (!summary) {
+    const message = '串口会话已关闭，请重新连接串口。'
+    await logNetwork('warn', `有线网络配置失败：${message}`, sessionId || undefined)
+    return finalizeResult(false, message, sessionId, request?.interfaceName?.trim() || null, null)
+  }
+  return connectWiredWithShell(
+    serialNetworkShell(sessionId, summary.path),
+    request?.interfaceName
+  )
+}
+
+async function connectWifiWithShell(
+  shell: NetworkShell,
+  input: {
+    ssid: string
+    password: string
+    hidden: boolean
+    interfaceName?: string
+  }
+): Promise<BoardNetworkApplyResult> {
+  const serial = shell.label
+  const ssid = input.ssid
+  const password = input.password
+  const hidden = input.hidden
+  let interfaceName = String(input.interfaceName ?? '').trim() || null
   let status: BoardNetworkStatus | null = null
 
   try {
-    const ssidError = validateSsid(ssid)
-    if (ssidError) return emptyApply(serial, ssidError)
-    const passwordError = validatePassword(password)
-    if (passwordError) return emptyApply(serial, passwordError)
-
-    const target = await resolveUsbTarget(serial)
-    status = await probeBoardNetwork(target.adbPath, serial)
+    status = await probeBoardNetwork(shell)
     if (status.error) {
       return finalizeResult(false, status.error, serial, interfaceName, status)
     }
@@ -780,29 +930,31 @@ export async function connectBoardWifi(
     const prefix = privilegePrefix(status.privilege)
     const iface = shellQuote(adapter.name)
     const hiddenOption = hidden ? ' hidden yes' : ''
-    const connectWithPassword = `${prefix}nmcli --wait 30 device wifi connect "$SSID" password "$PW" ifname ${iface}${hiddenOption} 2>&1 || exit 21`
-    const connectOpen = `${prefix}nmcli --wait 30 device wifi connect "$SSID" ifname ${iface}${hiddenOption} 2>&1 || exit 22`
+    const connectWithPassword = `${prefix}nmcli --wait 30 device wifi connect "$SSID" password "$PW" ifname ${iface}${hiddenOption} 2>&1 || return 21`
+    const connectOpen = `${prefix}nmcli --wait 30 device wifi connect "$SSID" ifname ${iface}${hiddenOption} 2>&1 || return 22`
     const script = [
       'export LC_ALL=C',
       'export NO_COLOR=1',
+      'export TERM=dumb',
+      'export PAGER=cat',
       `SSID=${shellQuote(ssid)}`,
       `PW=${shellQuote(password)}`,
       `${prefix}nmcli radio wifi on >/dev/null 2>&1 || true`,
       `if [ -n "$PW" ]; then ${connectWithPassword}; else ${connectOpen}; fi`
     ].join('; ')
 
-    await logNetwork('info', `开始通过 USB ADB 连接 Wi-Fi：${ssid}`, serial)
-    const result = await adbShell(target.adbPath, serial, script, 60000)
+    await logNetwork('info', `开始通过 ${shellDescription(shell)} 连接 Wi-Fi：${ssid}`, serial)
+    const result = await shell.exec(script, 60000)
     const output = cleanOutput([result.stderr, result.stdout].filter(Boolean).join('\n'))
     if (!result.ok || /^Error:/m.test(output)) {
       const message = describeFailure(result, 'Wi-Fi 连接失败', [password])
       await logNetwork('warn', `Wi-Fi 连接失败：${ssid}`, serial)
-      const latest = await probeBoardNetwork(target.adbPath, serial).catch(() => null)
+      const latest = await probeBoardNetwork(shell).catch(() => null)
       return finalizeResult(false, message, serial, adapter.name, latest ?? status)
     }
 
-    const gotIp = await waitForInterfaceIp(target.adbPath, serial, adapter.name)
-    const latest = await probeBoardNetwork(target.adbPath, serial).catch(() => null)
+    const gotIp = await waitForInterfaceIp(shell, adapter.name)
+    const latest = await probeBoardNetwork(shell).catch(() => null)
     if (!gotIp) {
       const message = 'Wi-Fi 已关联，但 20 秒内未获取到 IPv4 地址；请检查路由器 DHCP 或密码。'
       await logNetwork('warn', `Wi-Fi 未获取到 IPv4：${ssid}`, serial)
@@ -816,4 +968,57 @@ export async function connectBoardWifi(
     await logNetwork('warn', `Wi-Fi 配置失败：${message}`, serial || undefined)
     return finalizeResult(false, message, serial, interfaceName, status)
   }
+}
+
+export async function connectBoardWifi(
+  request: BoardWifiConnectRequest
+): Promise<BoardNetworkApplyResult> {
+  const serial = String(request?.serial ?? '').trim()
+  const ssid = String(request?.ssid ?? '')
+  const password = String(request?.password ?? '')
+  const hidden = Boolean(request?.hidden)
+  const interfaceName = String(request?.interfaceName ?? '').trim() || null
+  const validationError = validateSsid(ssid) || validatePassword(password)
+  if (validationError) return emptyApply(serial, validationError)
+
+  try {
+    const target = await resolveUsbTarget(serial)
+    return await connectWifiWithShell(adbNetworkShell(target.adbPath, serial), {
+      ssid,
+      password,
+      hidden,
+      interfaceName: interfaceName || undefined
+    })
+  } catch (error) {
+    const message = errorMessage(error)
+    await logNetwork('warn', `Wi-Fi 配置失败：${message}`, serial || undefined)
+    return finalizeResult(false, message, serial, interfaceName, null)
+  }
+}
+
+export async function connectSerialWifi(
+  request: SerialWifiConnectRequest
+): Promise<BoardNetworkApplyResult> {
+  const sessionId = String(request?.sessionId ?? '').trim()
+  const summary = getSerialSessionSummary(sessionId)
+  const label = summary?.path ?? (sessionId || 'serial')
+  const ssid = String(request?.ssid ?? '')
+  const password = String(request?.password ?? '')
+  const hidden = Boolean(request?.hidden)
+  const interfaceName = String(request?.interfaceName ?? '').trim() || null
+  const validationError = validateSsid(ssid) || validatePassword(password)
+  if (validationError) return emptyApply(label, validationError)
+
+  if (!summary) {
+    const message = '串口会话已关闭，请重新连接串口。'
+    await logNetwork('warn', `Wi-Fi 配置失败：${message}`, sessionId || undefined)
+    return finalizeResult(false, message, label, interfaceName, null)
+  }
+
+  return connectWifiWithShell(serialNetworkShell(sessionId, summary.path), {
+    ssid,
+    password,
+    hidden,
+    interfaceName: interfaceName || undefined
+  })
 }

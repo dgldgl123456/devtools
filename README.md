@@ -18,7 +18,7 @@
 | 环境诊断 | 可用 | 真实检测 Node.js、npm、Git、ADB、Python、.NET SDK、pnpm、VS Code 的 PATH、版本与可用状态；读取系统信息；保存诊断报告 |
 | 工具箱 | 可用 | 搜索、分类筛选、能力状态总览；规划中工具打开规划说明弹窗 |
 | 设备连接 | 部分接入 | 真实 ADB 设备扫描、网络地址连接与断开；串口与 CAN FD 为界面占位 |
-| 一键配网 | 可用 | 通过 USB ADB 调用板端 NetworkManager；扫描并连接 Wi-Fi、配置有线 DHCP、回读 IPv4；要求板端 root 或免密 sudo |
+| 一键配网 | 可用 | 通过 USB ADB 或调试串口调用板端 NetworkManager；扫描并连接 Wi-Fi、配置有线 DHCP、回读 IPv4；要求板端 root 或免密 sudo |
 | 固件烧录 | 部分接入 | 目标选择、文件选择、SHA-256 校验、计划生成与归档；真实烧录执行器未接入 |
 | 报告中心 | 可用 | 查看、预览 JSON、定位文件、删除、按类型筛选；保存当前环境诊断 |
 | 操作日志 | 可用 | 读取本机 JSONL 日志、级别/模块/关键词筛选、刷新、清空 |
@@ -33,7 +33,9 @@
 
 ### 一键配网
 
-- 目标板卡必须通过 **USB ADB** 连接。主进程每次都会重新执行 `adb devices -l`，校验 serial、`state=device` 与 `transport=USB`；网络 ADB 目标会被拒绝，避免修改网络时断开调试通道。
+- 控制通道二选一：**USB ADB** 或 **板卡调试串口**。两者都在板端执行同一套 `nmcli` 逻辑，不需要给板卡接屏幕。ADB 通道每次都会重新执行 `adb devices -l`，校验 serial、`state=device` 与 `transport=USB`；网络 ADB 目标会被拒绝，避免修改网络时断开调试通道。ADB 返回 `unauthorized` 时改用串口或由镜像预配置 ADB，应用不会绕过 ADB 的安全机制。
+- 串口：枚举本机 COM 口（USB 转串口排在蓝牙串口之前），默认从 **115200 bps** 开始并自动轮询 115200 / 921600 / 460800 / 230400 / 1500000 / 57600 / 38400 / 19200 / 9600，也可以关闭轮询只用固定波特率。登录账号默认 `root`、密码默认 `robo`，可手动修改或勾选“免密登录”。登录成功后关闭终端回显，命令通过带随机标记的帧回传结果；配置 Wi-Fi 导致 ADB 或网络断开时，串口会话仍可继续回读 IPv4。串口登录密码不写入本机日志，登录成功后清空。
+- 串口参数参考地瓜官方文档：[RDK X5 硬件简介](https://developer.d-robotics.cc/rdk_x_doc/Quick_start/hardware_introduction/rdk_x5)（RDK X5 调试口 115200 8N1，RDK X5 Module 921600 8N1）与[远程登录](https://developer.d-robotics.cc/rdk_x_doc/Quick_start/remote_login)（手册示例为 `root` / `root`）。不同镜像的默认密码可能不同，界面中可手动修改。
 - 依赖板端 NetworkManager（`nmcli`）与 `iproute2`。页面展示 OS、nmcli 版本、当前权限、以太网/无线网卡、IPv4 与网关；缺失 nmcli、服务未运行或权限不足时给出明确说明。
 - 有线：针对所选以太网卡创建或更新 `roboparty-ethernet-<ifname>` 连接，IPv4 使用 DHCP，并启用自动连接。
 - 页面会标记 Studio 常见的 USB 调试网络候选（例如 `enP4p65s0` / `192.168.137.x`）。多块有线网卡时不会自动替用户选择，识别为 USB 调试网络的单独网卡也不会被默认选中，避免误改 Studio 调试链路。
@@ -47,7 +49,11 @@
 
 ![有线网络](docs/screenshots/network-wired.png)
 
-> 以上截图中的板卡与网络数据由测试用模拟 ADB 提供。
+切换到“串口控制台”后，页面改为选择 COM 口、起始波特率与登录账号：
+
+![串口控制台](docs/screenshots/network-serial.png)
+
+> 以上截图中的板卡与网络数据由测试用模拟 ADB 与模拟串口提供。
 
 ### 3D 模型
 
@@ -104,7 +110,7 @@ npm start
 
 当前版本已生成的 Windows 产物：
 
-- `release/RoboParty-Toolchain-0.4.0-x64.exe`：NSIS 安装包，支持选择安装目录
+- `release/RoboParty-Toolchain-0.5.0-x64.exe`：NSIS 安装包，支持选择安装目录
 - `release/SHA256SUMS.txt`：安装包 SHA-256 校验值
 - `release/win-unpacked/RoboParty Toolchain.exe`：免安装的解压目录版本
 
@@ -130,6 +136,7 @@ src/
     environment.ts     工具链探测与系统信息
     devices.ts         ADB 扫描、连接、断开
     network.ts         USB ADB 配网、NetworkManager 检测、Wi-Fi 扫描与连接
+    serial.ts          调试串口枚举、波特率轮询、登录与会话命令执行
     models.ts          URDF 读取、资源解析、rp-model:// 会话协议
     reports.ts         报告目录、筛选、读取、保存、删除
     settings.ts        设置校验与持久化
@@ -151,6 +158,7 @@ src/
 scripts/
   verify-ui.cjs        Playwright Core 驱动的 Electron 冒烟测试
   mock-network-adb.cjs 无硬件环境下的一键配网 ADB / nmcli 模拟
+  mock-serial-backend.cjs 无硬件环境下的调试串口登录 / 波特率轮询模拟
 ```
 
 安全边界：
@@ -160,7 +168,7 @@ scripts/
 - 页面通过 CSP 限制脚本/资源来源，外部链接只允许 `http(s)` 并交给系统浏览器。
 - 报告操作被限制在应用自己的报告目录内；IPC 载荷不能包含 Vue 响应式 Proxy（`store` 在调用前会转为纯 JSON 数据）。
 - 3D 资源协议（`rp-model:`）只响应随机 UUID 会话地址，并在主进程校验目标文件仍处于当前会话的模型根目录内；远程 URL 不会被加载。
-- 一键配网的主进程会重新验证 USB ADB 目标的 transport 与授权状态；Wi-Fi 密码不会进入操作日志。
+- 一键配网的主进程会重新验证 USB ADB 目标的 transport 与授权状态；Wi-Fi 密码与串口登录密码不会进入操作日志。
 
 Windows 下应用默认把日志、报告和设置写到 `%APPDATA%\RoboParty Toolchain`：
 
@@ -199,17 +207,18 @@ Windows 下应用默认把日志、报告和设置写到 `%APPDATA%\RoboParty To
 npm run test:ui
 ```
 
-该脚本使用隔离的 `artifacts/test-profile` 启动构建后的 Electron 45 应用，共 57 项检查，覆盖：侧边栏 14 个入口、Studio Logo、品牌主蓝令牌与主按钮、环境诊断、保存报告、报告预览、操作日志、ADB 扫描、规划弹窗、3D 示例模型、关节滑条/姿态复制/显示开关、重新加载保留姿态、页面切换保留模型、真实 URDF（STL + package://）、OBJ 网格、固件文件 SHA-256/计划/归档、一键配网（模拟 USB ADB：无 USB 空状态、USB-only 校验、Wi-Fi 扫描、密码校验、日志脱敏、有线 DHCP、多网卡确认、USB 调试网络识别）、设置持久化、关于页与 console 错误检查。测试结束后可以删除 `artifacts/`。
+该脚本使用隔离的 `artifacts/test-profile` 启动构建后的 Electron 45 应用，共 73 项检查，覆盖：侧边栏 14 个入口、Studio Logo、品牌主蓝令牌与主按钮、环境诊断、保存报告、报告预览、操作日志、ADB 扫描、规划弹窗、3D 示例模型、关节滑条/姿态复制/显示开关、重新加载保留姿态、页面切换保留模型、真实 URDF（STL + package://）、OBJ 网格、固件文件 SHA-256/计划/归档、一键配网（模拟 USB ADB：无 USB 空状态、USB-only 校验、Wi-Fi 扫描、密码校验、日志脱敏、有线 DHCP、多网卡确认、USB 调试网络识别；模拟调试串口：表单校验、密码错误提示、默认 115200 登录、串口 Wi-Fi 配网、断开重连、自动轮询到 921600、免密登录）、设置持久化、关于页与 console 错误检查。测试结束后可以删除 `artifacts/`。
 
 ## 已知范围
 
-- 串口、CAN FD、板卡检测和固件烧录执行器是界面占位，等待硬件通道与执行层接入。
+- 串口终端、CAN FD、板卡检测和固件烧录执行器是界面占位；调试串口目前只作为一键配网的控制通道，不是通用终端。
 - 没有接入 Studio 的真实操作执行器、更新网关或板端 `robopi-tui`。
 - 3D 页只读取本地 URDF 与资源，不访问远程模型或网络贴图；位于其他磁盘的网格不会被映射。DAE 内部引用的相对贴图需要位于当前模型资源目录树内。
 - 3D 页的关节、相机和姿态都只在渲染端，不会同步给设备或 Studio。
 - 当前没有连接真实硬件，ADB 扫描仅在存在 `adb` 的机器上实际执行。
-- 一键配网依赖板端 NetworkManager（`nmcli`）；当前环境的配网端到端测试使用模拟 ADB，真实板卡仍需在硬件上验证。
-- 一键配网暂不支持静态 IP、企业 802.1X 与 WEP；网络 ADB 目标会被拒绝。
+- 一键配网依赖板端 NetworkManager（`nmcli`）；当前环境的配网端到端测试使用模拟 ADB 与模拟串口，真实板卡仍需在硬件上验证。
+- 一键配网暂不支持静态 IP、企业 802.1X 与 WEP；ADB 通道会拒绝网络 ADB 目标。
+- 串口通道只在配网页面内使用，不提供交互式终端；自动波特率轮询最多尝试 9 个常用波特率，每个波特率等待约 1.6 秒。
 - 项目面向 Windows x64；品牌资源来自本机 Studio 项目，使用时应遵循对应项目的品牌与素材约定。
 
 第三方组件与许可证文本见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

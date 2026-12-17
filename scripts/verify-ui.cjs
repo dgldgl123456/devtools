@@ -17,6 +17,7 @@ const modelUrdfPath = path.join(modelFixtureRoot, 'robot.urdf')
 const objFixtureRoot = path.join(fixtures, 'obj-robot')
 const objUrdfPath = path.join(objFixtureRoot, 'robot.urdf')
 const mockNetworkAdb = path.join(root, 'scripts', 'mock-network-adb.cjs')
+const mockSerialBackend = path.join(root, 'scripts', 'mock-serial-backend.cjs')
 
 function boxStl(dx, dy, dz) {
   const hx = dx / 2
@@ -128,7 +129,11 @@ function check(condition, message) {
 async function main() {
   let app
   try {
-    const env = { ...process.env, RP_TOOLCHAIN_USER_DATA: profile }
+    const env = {
+      ...process.env,
+      RP_TOOLCHAIN_USER_DATA: profile,
+      RP_TOOLCHAIN_SERIAL_BACKEND: mockSerialBackend
+    }
     delete env.ELECTRON_RUN_AS_NODE
     app = await electron.launch({
       executablePath: electronBinary,
@@ -547,6 +552,118 @@ async function main() {
       linkedLogs.some((entry) => entry.scope === 'network'),
       '配网操作写入操作日志'
     )
+
+    await app.evaluate((_, fixturePath) => {
+      const createRequire = process.getBuiltinModule('node:module').createRequire
+      createRequire(fixturePath)(fixturePath).resetState()
+    }, mockNetworkAdb)
+
+    await page
+      .locator('.network-channel__switch .el-radio-button', { hasText: '串口控制台' })
+      .click()
+    await page.waitForSelector('.serial-form', { timeout: 15000 })
+    check(
+      (await page.locator('.network-channel__switch .el-radio-button').count()) === 2,
+      '配网页面提供 USB ADB 与串口控制台两种通道'
+    )
+    await page.locator('.serial-form .network-primary-button').click()
+    await page.waitForSelector('.serial-form .network-form-error', { timeout: 10000 })
+    check(
+      (await page.locator('.serial-form .network-form-error').innerText()).includes(
+        '请选择调试串口'
+      ),
+      '串口表单未选择端口时显示错误摘要'
+    )
+    check(
+      await page.evaluate(() => !!document.activeElement?.classList.contains('network-form-error')),
+      '串口校验失败后焦点移动到错误摘要'
+    )
+
+    await page.locator('.serial-port-control .el-select').click()
+    await page.getByRole('option', { name: /COM5/ }).click()
+    await page.locator('#serial-password').fill('wrong-password')
+    await page.locator('.serial-form .network-primary-button').click()
+    await page.waitForSelector('.network-serial-error', { timeout: 30000 })
+    check(
+      (await page.locator('.network-serial-error').innerText()).includes('用户名或密码不正确'),
+      '串口登录密码错误时给出明确提示'
+    )
+
+    await page.locator('#serial-password').fill('robo')
+    await page.locator('.serial-form .network-primary-button').click()
+    await page.waitForSelector('.serial-session', { timeout: 40000 })
+    const serialSessionText = await page.locator('.serial-session').innerText()
+    check(
+      serialSessionText.includes('COM5') && serialSessionText.includes('115200'),
+      '串口控制台以默认 115200 bps 登录成功'
+    )
+    await page.waitForSelector('.network-config', { timeout: 20000 })
+    check(
+      (await page.locator('.network-target__content').innerText()).includes('NetworkManager'),
+      '串口通道读取到板端网络能力'
+    )
+
+    await page.locator('.wifi-scan-pane .network-small-button').click()
+    await page.waitForFunction(
+      () => document.querySelectorAll('.wifi-network-item').length === 5,
+      undefined,
+      { timeout: 30000 }
+    )
+    await page.locator('.wifi-network-item', { hasText: 'RoboParty-Lab' }).click()
+    await page.locator('#wifi-password').fill('serial-wifi-secret')
+    await page.locator('.wifi-form .network-primary-button').click()
+    await page.waitForSelector('.wifi-form .network-result.is-success', { timeout: 40000 })
+    check(
+      (await page.locator('.wifi-form .network-result.is-success').innerText()).includes(
+        '192.168.60.20'
+      ),
+      '串口通道完成 Wi-Fi 连接并回读 IPv4'
+    )
+    check((await page.locator('.serial-session').count()) === 1, '配置 Wi-Fi 后串口会话保持可用')
+
+    const serialState = await app.evaluate((_, fixturePath) => {
+      const createRequire = process.getBuiltinModule('node:module').createRequire
+      return createRequire(fixturePath)(fixturePath).getState()
+    }, mockNetworkAdb)
+    check(
+      serialState.wifiSsid === 'RoboParty-Lab' &&
+        serialState.lastWifiPassword === 'serial-wifi-secret',
+      '串口通道把 Wi-Fi 密码下发到板端'
+    )
+
+    await page.locator('.serial-session .el-button', { hasText: '断开串口' }).click()
+    await page.waitForSelector('.serial-form', { timeout: 15000 })
+    check(
+      (await page.locator('.network-config').count()) === 0,
+      '断开串口后回到串口连接表单'
+    )
+
+    await page.locator('.serial-port-control .el-select').click()
+    await page.getByRole('option', { name: /COM7/ }).click()
+    await page.locator('.serial-form .el-checkbox', { hasText: '免密登录' }).click()
+    check(await page.locator('#serial-password').isDisabled(), '勾选免密登录后禁用密码输入')
+    await page.locator('.serial-form .network-primary-button').click()
+    await page.waitForSelector('.serial-session', { timeout: 60000 })
+    const autoBaudText = await page.locator('.serial-session').innerText()
+    check(
+      autoBaudText.includes('COM7') &&
+        autoBaudText.includes('921600') &&
+        autoBaudText.includes('免密'),
+      '串口自动轮询波特率并以免密方式登录'
+    )
+
+    const networkText = await page.locator('.network-page').innerText()
+    check(
+      !networkText.includes('设备屏幕') && !networkText.includes('确认授权'),
+      '配网页面不再要求屏幕确认 ADB 授权'
+    )
+    const serialLogs = await page.evaluate(() => window.toolchain.listLogs(500))
+    check(
+      !JSON.stringify(serialLogs).includes('wrong-password') &&
+        !JSON.stringify(serialLogs).includes('serial-wifi-secret'),
+      '串口登录密码与 Wi-Fi 密码没有写入本机操作日志'
+    )
+
     await app.evaluate((_, fixturePath) => {
       const createRequire = process.getBuiltinModule('node:module').createRequire
       createRequire(fixturePath)(fixturePath).restore()

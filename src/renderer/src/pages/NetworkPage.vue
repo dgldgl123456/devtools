@@ -3,17 +3,40 @@
     <PageHeader
       eyebrow="NETWORK"
       title="一键配网"
-      description="通过 USB ADB 为刚烧录的板卡配置有线 DHCP 或 Wi-Fi 网络。当前版本通过板端 NetworkManager（nmcli）执行，不需要先登录板卡手工修改网络。"
+      description="通过 USB ADB 或板卡调试串口，为刚烧录的板卡配置有线 DHCP 或 Wi-Fi 网络。两种通道都在板端执行同一套 NetworkManager（nmcli）逻辑，无需给板卡接屏幕。"
     >
       <template #actions>
-        <el-button :loading="scanning" :disabled="operationBusy" @click="refreshTargets">
-          刷新板卡
+        <el-button :loading="headerRefreshing" :disabled="operationBusy" @click="refreshActive">
+          {{ refreshLabel }}
         </el-button>
         <el-button @click="navigate('devices')">设备连接</el-button>
       </template>
     </PageHeader>
 
-    <div v-if="scanFailure" class="rp-notice rp-notice--danger network-scan-error" role="alert">
+    <section class="rp-card network-channel" aria-label="控制通道">
+      <div class="network-channel__copy">
+        <p class="rp-section-label">CONTROL CHANNEL</p>
+        <h2>选择控制通道</h2>
+        <p>
+          ADB 已可用时直接使用 USB ADB；无屏板卡或 ADB 不可用时，改用调试串口登录板卡。
+        </p>
+      </div>
+      <el-radio-group
+        v-model="activeTransport"
+        class="network-channel__switch"
+        :disabled="operationBusy"
+        @change="onTransportChange"
+      >
+        <el-radio-button value="adb">USB ADB</el-radio-button>
+        <el-radio-button value="serial">串口控制台</el-radio-button>
+      </el-radio-group>
+    </section>
+
+    <div
+      v-if="!isSerialMode && scanFailure"
+      class="rp-notice rp-notice--danger network-scan-error"
+      role="alert"
+    >
       <AppIcon class="rp-notice__icon" name="alert" :size="16" />
       <div class="network-scan-error__body">
         <strong>ADB 尚不可用</strong>
@@ -25,30 +48,32 @@
     <section
       class="rp-card network-target"
       aria-labelledby="network-target-title"
-      :aria-busy="scanning || statusLoading"
+      :aria-busy="scanning || statusLoading || serialConnecting || serialPortsLoading"
     >
       <div class="network-target__head">
         <div class="network-target__main">
-          <span class="network-target__icon"><AppIcon name="wifi" :size="22" /></span>
+          <span class="network-target__icon">
+            <AppIcon :name="isSerialMode ? 'terminal' : 'plug'" :size="22" />
+          </span>
           <div class="network-target__copy">
-            <p class="rp-section-label">USB ADB TARGET</p>
+            <p class="rp-section-label">{{ isSerialMode ? 'SERIAL CONSOLE' : 'USB ADB TARGET' }}</p>
             <div class="network-target__title-row">
-              <h2 id="network-target-title">{{ targetTitle }}</h2>
-              <span v-if="targetDevice" class="rp-pill rp-pill--success">
+              <h2 id="network-target-title">{{ channelTitle }}</h2>
+              <span v-if="channelReady" class="rp-pill rp-pill--success">
                 <span class="rp-dot"></span>
-                USB ADB
+                {{ isSerialMode ? '串口已连接' : 'USB ADB' }}
               </span>
-              <span v-else class="rp-pill" :class="{ 'rp-pill--warning': !!scanFailure }">
-                <span class="rp-dot" :class="{ 'rp-dot--pulse': scanning }"></span>
-                {{ scanning ? '正在扫描' : scanFailure ? 'ADB 未就绪' : '未选择' }}
+              <span v-else class="rp-pill" :class="{ 'rp-pill--warning': channelWarning }">
+                <span class="rp-dot" :class="{ 'rp-dot--pulse': channelBusy }"></span>
+                {{ channelStateLabel }}
               </span>
             </div>
-            <p class="network-target__meta">{{ targetMeta }}</p>
+            <p class="network-target__meta">{{ channelMeta }}</p>
           </div>
         </div>
 
         <div
-          v-if="readyUsbDevices.length > 1 || statusLoading || scanning"
+          v-if="!isSerialMode && (readyUsbDevices.length > 1 || statusLoading || scanning)"
           class="network-target__controls"
         >
           <el-select
@@ -74,7 +99,195 @@
         </div>
       </div>
 
-      <div v-if="targetDevice && networkStatus" class="network-target__content">
+      <form
+        v-if="isSerialMode && !serialSession"
+        class="serial-form"
+        novalidate
+        @submit.prevent="connectSerial"
+      >
+        <div
+          v-if="serialErrorSummary"
+          ref="serialErrorSummary"
+          class="network-form-error"
+          role="alert"
+          tabindex="-1"
+        >
+          <div class="network-form-error__title">{{ serialErrorSummary }}</div>
+        </div>
+        <div
+          v-if="serialError"
+          class="rp-notice rp-notice--danger network-serial-error"
+          role="alert"
+        >
+          <AppIcon class="rp-notice__icon" name="alert" :size="15" />
+          <span>{{ serialError }}</span>
+        </div>
+        <div
+          v-if="serialPortsError"
+          class="rp-notice rp-notice--warning network-serial-error"
+          role="alert"
+        >
+          <AppIcon class="rp-notice__icon" name="alert" :size="15" />
+          <span>{{ serialPortsError }}</span>
+        </div>
+
+        <div class="serial-form__grid">
+          <div class="network-field">
+            <label class="field-label" for="serial-port">调试串口</label>
+            <div class="serial-port-control">
+              <el-select
+                id="serial-port"
+                v-model="serialPort"
+                class="network-select"
+                placeholder="请选择调试串口"
+                :disabled="serialConnecting"
+                :aria-invalid="serialPortError ? 'true' : 'false'"
+                aria-describedby="serial-port-hint serial-port-error"
+              >
+                <el-option
+                  v-for="port in serialPorts"
+                  :key="port.path"
+                  :label="serialPortLabel(port)"
+                  :value="port.path"
+                />
+              </el-select>
+              <el-button
+                class="network-small-button"
+                :loading="serialPortsLoading"
+                :disabled="serialConnecting"
+                @click="loadSerialPorts"
+              >
+                刷新
+              </el-button>
+            </div>
+            <span id="serial-port-hint" class="field-hint">
+              插入板卡调试串口后点击“刷新”；USB 转串口设备会排在蓝牙串口之前。
+            </span>
+            <span v-if="serialPortError" id="serial-port-error" class="field-error">
+              {{ serialPortError }}
+            </span>
+          </div>
+
+          <div class="network-field">
+            <label class="field-label" for="serial-baud">起始波特率</label>
+            <el-select
+              id="serial-baud"
+              v-model="serialBaudRate"
+              class="network-select serial-baud-select"
+              :disabled="serialConnecting"
+            >
+              <el-option
+                v-for="baud in serialBaudOptions"
+                :key="baud"
+                :label="`${baud} bps`"
+                :value="baud"
+              />
+            </el-select>
+            <el-checkbox
+              v-model="serialAutoBaud"
+              class="network-checkbox"
+              :disabled="serialConnecting"
+            >
+              自动轮询波特率
+            </el-checkbox>
+            <span class="field-hint">
+              RDK X5 调试口为 115200 8N1，RDK X5 Module 为 921600 8N1。开启轮询后会从所选值开始依次尝试。
+            </span>
+          </div>
+
+          <div class="network-field">
+            <label class="field-label" for="serial-username">登录用户名</label>
+            <el-input
+              id="serial-username"
+              v-model="serialUsername"
+              class="network-input"
+              placeholder="root"
+              clearable
+              autocomplete="off"
+              :disabled="serialConnecting"
+              :aria-invalid="serialUsernameError ? 'true' : 'false'"
+              aria-describedby="serial-username-hint serial-username-error"
+            />
+            <span id="serial-username-hint" class="field-hint">默认使用 root，可按镜像实际账号修改。</span>
+            <span v-if="serialUsernameError" id="serial-username-error" class="field-error">
+              {{ serialUsernameError }}
+            </span>
+          </div>
+
+          <div class="network-field">
+            <label class="field-label" for="serial-password">登录密码</label>
+            <div class="password-control">
+              <el-input
+                id="serial-password"
+                v-model="serialPassword"
+                class="network-input"
+                :type="showSerialPassword ? 'text' : 'password'"
+                placeholder="输入串口登录密码"
+                clearable
+                autocomplete="off"
+                :disabled="serialConnecting || serialPasswordless"
+                :aria-invalid="serialPasswordError ? 'true' : 'false'"
+                aria-describedby="serial-password-hint serial-password-error"
+              />
+              <button
+                type="button"
+                class="password-toggle"
+                :aria-pressed="showSerialPassword"
+                :aria-label="showSerialPassword ? '隐藏串口密码' : '显示串口密码'"
+                @click="showSerialPassword = !showSerialPassword"
+              >
+                {{ showSerialPassword ? '隐藏' : '显示' }}
+              </button>
+            </div>
+            <el-checkbox
+              v-model="serialPasswordless"
+              class="network-checkbox"
+              :disabled="serialConnecting"
+            >
+              免密登录（不发送密码）
+            </el-checkbox>
+            <span id="serial-password-hint" class="field-hint">
+              密码只用于本次串口登录，不写入本机日志；登录成功后清空。
+            </span>
+            <span v-if="serialPasswordError" id="serial-password-error" class="field-error">
+              {{ serialPasswordError }}
+            </span>
+          </div>
+        </div>
+
+        <div class="network-actions">
+          <el-button
+            class="network-primary-button"
+            type="primary"
+            native-type="submit"
+            :loading="serialConnecting"
+            :disabled="serialConnectDisabled"
+          >
+            <AppIcon v-if="!serialConnecting" name="terminal" :size="15" />
+            连接串口控制台
+          </el-button>
+        </div>
+      </form>
+
+      <div v-else-if="isSerialMode && serialSession" class="serial-session">
+        <div>
+          <span>串口</span>
+          <strong>{{ serialSession.path }}</strong>
+        </div>
+        <div>
+          <span>波特率</span>
+          <strong>{{ serialSession.baudRate }} bps</strong>
+        </div>
+        <div>
+          <span>登录账号</span>
+          <strong>
+            {{ serialSession.username }}{{ serialSession.passwordless ? '（免密）' : '' }}
+          </strong>
+        </div>
+        <el-button :disabled="operationBusy" @click="disconnectSerial">断开串口</el-button>
+      </div>
+
+      <div v-if="hasChannel && networkStatus" class="network-target__content">
         <div class="network-facts">
           <div class="network-fact">
             <span>系统</span>
@@ -137,7 +350,7 @@
         </p>
       </div>
 
-      <div v-if="pendingUsbDevices.length" class="network-target__pending">
+      <div v-if="!isSerialMode && pendingUsbDevices.length" class="network-target__pending">
         <AppIcon name="alert" :size="14" />
         <span>
           检测到 {{ pendingUsbDevices.length }} 台 USB 设备尚未就绪：
@@ -148,17 +361,17 @@
           </template>
         </span>
       </div>
-      <div v-if="networkAdbDevices.length" class="network-target__note">
+      <div v-if="!isSerialMode && networkAdbDevices.length" class="network-target__note">
         <AppIcon name="info" :size="14" />
         <span>
-          检测到 {{ networkAdbDevices.length }} 台网络 ADB 设备。修改网络可能断开网络 ADB，因此本页只接受
-          USB ADB 目标。
+          检测到 {{ networkAdbDevices.length }} 台网络 ADB 设备。修改网络可能断开网络 ADB，因此本页的 ADB
+          通道只接受 USB ADB 目标；串口通道不受影响。
         </span>
       </div>
     </section>
 
     <section
-      v-if="targetDevice && statusLoading"
+      v-if="hasChannel && statusLoading"
       class="rp-card network-loading-card"
       role="status"
       aria-live="polite"
@@ -171,7 +384,7 @@
     </section>
 
     <section
-      v-else-if="targetDevice && statusProblem"
+      v-else-if="hasChannel && statusProblem"
       class="rp-card network-blocked"
       role="alert"
     >
@@ -181,27 +394,27 @@
         <h2>暂时无法配置网络</h2>
         <p class="network-blocked__message">{{ statusProblem }}</p>
         <p class="network-blocked__hint">
-          本页通过 USB ADB 调用板端 NetworkManager（nmcli）修改网络。请确认镜像已安装 NetworkManager
-          和 iproute2；企业 802.1X 与 WEP 暂不支持。
+          本页通过 USB ADB 或调试串口调用板端 NetworkManager（nmcli）修改网络。请确认镜像已安装
+          NetworkManager 和 iproute2；企业 802.1X 与 WEP 暂不支持。ADB 不可用时可切换到“串口控制台”。
         </p>
         <el-button
-          :loading="scanning || statusLoading"
+          :loading="headerRefreshing"
           :disabled="operationBusy"
-          @click="refreshTargets"
+          @click="refreshActive"
         >
           重新检测
         </el-button>
       </div>
     </section>
 
-    <section v-else-if="targetDevice && networkStatus" class="rp-card network-config">
+    <section v-else-if="hasChannel && networkStatus" class="rp-card network-config">
       <div class="network-config__head">
         <div>
           <p class="rp-section-label">NETWORK SETUP</p>
           <h2>选择联网方式</h2>
-          <p>通过 USB ADB 下发到当前板卡。一次只修改所选网卡，不会改动其它连接。</p>
+          <p>通过{{ channelName }}下发到当前板卡。一次只修改所选网卡，不会改动其它连接。</p>
         </div>
-        <span class="rp-pill network-target-pill">{{ targetDevice.serial }}</span>
+        <span class="rp-pill network-target-pill">{{ channelLabel }}</span>
       </div>
 
       <el-tabs v-model="activeTab" class="network-tabs">
@@ -695,8 +908,8 @@
       <div class="network-config__footnote">
         <AppIcon name="info" :size="14" />
         <p>
-          需要板端 root 或免密 sudo；仅支持通过 USB ADB 连接的板卡。Wi-Fi 密码只传给当前板卡，不写入本机日志。企业
-          802.1X、WEP 与静态 IP 配置暂不在本次一键配网范围内。
+          需要板端 root 或免密 sudo。ADB 通道只使用 USB ADB，不使用网络 ADB；也可以改用调试串口。Wi-Fi
+          密码只传给当前板卡，不写入本机日志。企业 802.1X、WEP 与静态 IP 配置暂不在本次一键配网范围内。
         </p>
       </div>
     </section>
@@ -706,8 +919,8 @@
         <p class="rp-section-label">GET STARTED</p>
         <h2 id="network-guide-title">三步连接板卡网络</h2>
         <p>
-          一键配网只接受 USB ADB 目标；请不要使用已连网的无线 ADB 来修改网络，以免操作中断。当前版本面向使用
-          NetworkManager（nmcli）的 Linux 镜像。
+          一键配网支持 USB ADB 和调试串口。ADB 通道只使用 USB ADB，不使用已连网的网络 ADB；无屏板卡可以直接走串口。
+          当前版本面向使用 NetworkManager（nmcli）的 Linux 镜像。
         </p>
       </div>
       <ol class="network-guide__steps">
@@ -736,14 +949,18 @@
 <script lang="ts">
 import { defineComponent, markRaw } from 'vue'
 import { gsap } from 'gsap'
-import type {
-  AdbDevice,
-  AdbScanResult,
-  BoardNetworkApplyResult,
-  BoardNetworkInterface,
-  BoardNetworkStatus,
-  BoardWifiNetwork,
-  PageId
+import {
+  SERIAL_BAUD_OPTIONS,
+  SERIAL_DEFAULT_BAUD,
+  type AdbDevice,
+  type AdbScanResult,
+  type BoardNetworkApplyResult,
+  type BoardNetworkInterface,
+  type BoardNetworkStatus,
+  type BoardWifiNetwork,
+  type PageId,
+  type SerialPortDescriptor,
+  type SerialSessionSummary
 } from '@shared/types'
 import AppIcon from '../components/AppIcon.vue'
 import PageHeader from '../components/PageHeader.vue'
@@ -752,6 +969,7 @@ import { adbStateLabel, formatRelative } from '../utils/format'
 
 type NetworkTab = 'wifi' | 'wired'
 type WifiField = 'adapter' | 'ssid' | 'password'
+type NetworkTransport = 'adb' | 'serial'
 
 interface GuideStep {
   number: string
@@ -800,19 +1018,38 @@ export default defineComponent({
       wifiScanWarnings: [] as string[],
       wifiScannedAt: '',
 
+      activeTransport: 'adb' as NetworkTransport,
+      serialPorts: [] as SerialPortDescriptor[],
+      serialPortsLoading: false,
+      serialPortsError: '',
+      serialPort: '',
+      serialBaudRate: SERIAL_DEFAULT_BAUD,
+      serialBaudOptions: SERIAL_BAUD_OPTIONS,
+      serialAutoBaud: true,
+      serialUsername: 'root',
+      serialPassword: 'robo',
+      serialPasswordless: false,
+      showSerialPassword: false,
+      serialConnecting: false,
+      serialError: '',
+      serialPortError: '',
+      serialUsernameError: '',
+      serialPasswordError: '',
+      serialSession: null as SerialSessionSummary | null,
+
       motionScopes: markRaw([] as ReturnType<typeof gsap.matchMedia>[]),
       guideSteps: [
         {
           number: '01',
           icon: 'usb',
-          title: '连接 USB ADB',
-          text: '用 USB 数据线连接板卡，并在板卡屏幕上确认 USB 调试授权。'
+          title: '选择控制通道',
+          text: 'ADB 已可用时直接使用 USB ADB；没有 ADB 或 ADB 未授权时，改用调试串口登录板卡。'
         },
         {
           number: '02',
           icon: 'wifi',
           title: '识别网络能力',
-          text: '选择 USB 板卡后，工具会读取 NetworkManager 状态、网卡与当前 IP。'
+          text: '连接成功后，工具会读取 NetworkManager 状态、网卡与当前 IP。'
         },
         {
           number: '03',
@@ -841,6 +1078,72 @@ export default defineComponent({
     targetDevice(): AdbDevice | null {
       return this.readyUsbDevices.find((device) => device.serial === this.targetSerial) ?? null
     },
+    isSerialMode(): boolean {
+      return this.activeTransport === 'serial'
+    },
+    hasChannel(): boolean {
+      return this.isSerialMode ? !!this.serialSession : !!this.targetDevice
+    },
+    channelReady(): boolean {
+      return this.hasChannel
+    },
+    channelBusy(): boolean {
+      return this.isSerialMode ? this.serialConnecting : this.scanning
+    },
+    channelWarning(): boolean {
+      return this.isSerialMode ? !!this.serialError : !!this.scanFailure
+    },
+    channelStateLabel(): string {
+      if (this.isSerialMode) {
+        if (this.serialConnecting) return '正在登录'
+        if (this.serialPortsLoading) return '正在扫描串口'
+        return this.serialError ? '连接失败' : '串口未连接'
+      }
+      return this.scanning ? '正在扫描' : this.scanFailure ? 'ADB 未就绪' : '未选择'
+    },
+    channelTitle(): string {
+      if (!this.isSerialMode) return this.targetTitle
+      if (this.serialSession) return `串口控制台 · ${this.serialSession.path}`
+      if (this.serialConnecting) return '正在登录串口控制台…'
+      return '串口控制台'
+    },
+    channelMeta(): string {
+      if (!this.isSerialMode) return this.targetMeta
+      if (this.serialSession) {
+        return `${this.serialSession.baudRate} bps · ${this.serialSession.username}${
+          this.serialSession.passwordless ? ' · 免密' : ''
+        }`
+      }
+      if (this.serialConnecting) return '正在按顺序尝试波特率并登录，请稍候…'
+      return '选择调试串口、起始波特率与登录账号；默认从 115200 bps 开始。'
+    },
+    channelName(): string {
+      return this.isSerialMode ? '串口控制台' : 'USB ADB'
+    },
+    channelLabel(): string {
+      if (this.isSerialMode) return this.serialSession?.path ?? '串口'
+      return this.targetDevice?.serial ?? ''
+    },
+    headerRefreshing(): boolean {
+      if (this.isSerialMode) {
+        return this.serialPortsLoading || this.serialConnecting || this.statusLoading
+      }
+      return this.scanning
+    },
+    refreshLabel(): string {
+      if (!this.isSerialMode) return '刷新板卡'
+      return this.serialSession ? '刷新串口状态' : '刷新串口'
+    },
+    serialErrorSummary(): string {
+      const messages: string[] = []
+      if (this.serialPortError) messages.push(this.serialPortError)
+      if (this.serialUsernameError) messages.push(this.serialUsernameError)
+      if (this.serialPasswordError) messages.push(this.serialPasswordError)
+      return messages.length ? `无法连接串口：${messages.join(' ')}` : ''
+    },
+    serialConnectDisabled(): boolean {
+      return this.operationBusy
+    },
     scanFailure(): string {
       if (this.scanning) return ''
       if (this.scanError) return this.scanError
@@ -856,7 +1159,9 @@ export default defineComponent({
         this.statusLoading ||
         this.wiredLoading ||
         this.wifiLoading ||
-        this.wifiScanning
+        this.wifiScanning ||
+        this.serialConnecting ||
+        this.serialPortsLoading
       )
     },
     statusProblem(): string {
@@ -878,17 +1183,19 @@ export default defineComponent({
         return `${this.targetDevice.serial}${product}`
       }
       if (this.scanning) return '正在读取 adb devices -l 的输出，请稍候…'
-      if (this.scanFailure) return '请先完成环境诊断，安装或配置 adb 后再刷新。'
+      if (this.scanFailure) {
+        return '请先完成环境诊断，安装或配置 adb 后再刷新；也可以切换到串口控制台。'
+      }
       if (this.readyUsbDevices.length > 1) {
         return '检测到多块已授权的 USB 板卡，请选择本次目标。'
       }
       if (this.pendingUsbDevices.length) {
-        return '检测到 USB 设备，请先完成板卡上的 USB 调试授权。'
+        return '检测到 USB 设备，但 ADB 尚未授权（unauthorized）；可改用串口控制台。'
       }
-      return '通过 USB 连接板卡，并在板卡屏幕上确认 USB 调试授权。'
+      return '通过 USB 连接板卡；ADB 已可用即可直接配网，不需要给板卡接屏幕。'
     },
     canOperate(): boolean {
-      if (!this.targetDevice || !this.networkStatus) return false
+      if (!this.hasChannel || !this.networkStatus) return false
       if (this.networkStatus.error || this.statusError) return false
       return (
         this.networkStatus.nmcliAvailable &&
@@ -964,10 +1271,22 @@ export default defineComponent({
       return '未知'
     },
     wifiFormLocked(): boolean {
-      return this.wifiLoading || this.wiredLoading || this.scanning || this.statusLoading
+      return (
+        this.wifiLoading ||
+        this.wiredLoading ||
+        this.scanning ||
+        this.statusLoading ||
+        this.serialConnecting
+      )
     },
     wiredFormLocked(): boolean {
-      return this.wiredLoading || this.wifiLoading || this.scanning || this.statusLoading
+      return (
+        this.wiredLoading ||
+        this.wifiLoading ||
+        this.scanning ||
+        this.statusLoading ||
+        this.serialConnecting
+      )
     },
     wifiScanDisabled(): boolean {
       return (
@@ -1010,6 +1329,11 @@ export default defineComponent({
     for (const scope of [...this.motionScopes]) scope.revert()
     this.motionScopes.splice(0)
     this.wifiPassword = ''
+    this.serialPassword = ''
+    const session = this.serialSession
+    if (session) {
+      void window.toolchain.closeSerialConsole(session.sessionId).catch(() => undefined)
+    }
   },
   methods: {
     navigate(page: PageId): void {
@@ -1057,6 +1381,156 @@ export default defineComponent({
       if (signal >= 25) return 2
       if (signal > 0) return 1
       return 0
+    },
+    async refreshActive(): Promise<void> {
+      if (this.isSerialMode) {
+        if (this.serialSession) await this.loadSerialStatus()
+        else await this.loadSerialPorts()
+        return
+      }
+      await this.refreshTargets()
+    },
+    async onTransportChange(): Promise<void> {
+      this.serialError = ''
+      this.serialPortError = ''
+      this.serialUsernameError = ''
+      this.serialPasswordError = ''
+      this.activeTab = 'wifi'
+      if (this.isSerialMode) {
+        this.resetBoardState()
+        await this.loadSerialPorts()
+        return
+      }
+      if (this.serialSession) await this.disconnectSerial()
+      this.resetBoardState()
+      await this.refreshTargets()
+    },
+    serialPortLabel(port: SerialPortDescriptor): string {
+      const name = port.friendlyName?.trim()
+      const parts = [port.path]
+      if (name) parts.push(name)
+      else if (port.manufacturer?.trim()) parts.push(port.manufacturer.trim())
+      return parts.join(' · ')
+    },
+    async loadSerialPorts(): Promise<void> {
+      if (this.serialPortsLoading) return
+      this.serialPortsLoading = true
+      this.serialPortsError = ''
+      try {
+        const ports = await window.toolchain.listSerialPorts()
+        this.serialPorts = ports
+        if (!ports.length) {
+          this.serialPortsError =
+            '未发现调试串口。请确认 USB 转串口线已插入，并在设备管理器中识别到 COM 端口。'
+        }
+        if (!ports.some((port) => port.path === this.serialPort)) {
+          const usb = ports.filter((port) => !/蓝牙|bluetooth/i.test(port.friendlyName ?? ''))
+          if (usb.length === 1) this.serialPort = usb[0].path
+          else if (ports.length === 1) this.serialPort = ports[0].path
+          else this.serialPort = ''
+        }
+      } catch (error) {
+        this.serialPortsError = toErrorMessage(error)
+      } finally {
+        this.serialPortsLoading = false
+      }
+    },
+    validateSerialForm(): boolean {
+      this.serialPortError = ''
+      this.serialUsernameError = ''
+      this.serialPasswordError = ''
+      if (!this.serialPort) this.serialPortError = '请选择调试串口。'
+      const username = this.serialUsername.trim()
+      if (!username) this.serialUsernameError = '请输入串口登录用户名。'
+      else if (/[\u0000-\u001f\u007f-\u009f\s]/.test(username)) {
+        this.serialUsernameError = '用户名不能包含空白或控制字符。'
+      }
+      if (!this.serialPasswordless) {
+        if (!this.serialPassword) {
+          this.serialPasswordError = '请输入串口登录密码，或勾选免密登录。'
+        } else if (/[\u0000-\u001f\u007f-\u009f]/.test(this.serialPassword)) {
+          this.serialPasswordError = '密码不能包含控制字符。'
+        } else if (this.serialPassword.length > 128) {
+          this.serialPasswordError = '密码最多 128 个字符。'
+        }
+      }
+      return !this.serialErrorSummary
+    },
+    focusSerialSummary(): void {
+      this.$nextTick(() => {
+        const summary = this.$refs.serialErrorSummary as HTMLElement | undefined
+        summary?.focus()
+      })
+    },
+    async connectSerial(): Promise<void> {
+      if (this.serialConnectDisabled) return
+      this.serialError = ''
+      if (!this.validateSerialForm()) {
+        this.focusSerialSummary()
+        return
+      }
+      this.serialConnecting = true
+      try {
+        const result = await window.toolchain.connectSerialConsole({
+          path: this.serialPort,
+          baudRate: this.serialBaudRate,
+          autoBaud: this.serialAutoBaud,
+          username: this.serialUsername.trim(),
+          password: this.serialPasswordless ? '' : this.serialPassword,
+          passwordless: this.serialPasswordless
+        })
+        if (!result.ok || !result.session) {
+          this.serialSession = null
+          this.serialError = result.message
+          return
+        }
+        this.serialSession = result.session
+        this.serialPassword = ''
+        this.showSerialPassword = false
+        this.statusError = ''
+        this.networkStatus = result.status
+        if (result.status) {
+          this.syncSelections(result.status)
+          this.maybeSwitchTab(result.status)
+          this.motionReveal('.network-interface-row')
+        }
+        this.$message.success(result.message)
+      } catch (error) {
+        this.serialSession = null
+        this.serialError = toErrorMessage(error)
+      } finally {
+        this.serialConnecting = false
+      }
+    },
+    async disconnectSerial(): Promise<void> {
+      const session = this.serialSession
+      this.serialSession = null
+      this.serialError = ''
+      this.resetBoardState()
+      if (!session) return
+      try {
+        await window.toolchain.closeSerialConsole(session.sessionId)
+      } catch (error) {
+        this.serialError = toErrorMessage(error)
+      }
+    },
+    async loadSerialStatus(): Promise<void> {
+      if (!this.serialSession) return
+      this.statusLoading = true
+      this.statusError = ''
+      this.networkStatus = null
+      try {
+        const status = await window.toolchain.getSerialNetworkStatus(this.serialSession.sessionId)
+        this.networkStatus = status
+        this.syncSelections(status)
+        this.maybeSwitchTab(status)
+        this.motionReveal('.network-interface-row')
+      } catch (error) {
+        this.statusError = toErrorMessage(error)
+        this.networkStatus = null
+      } finally {
+        this.statusLoading = false
+      }
     },
     async refreshTargets(): Promise<void> {
       if (this.operationBusy) return
@@ -1214,10 +1688,15 @@ export default defineComponent({
       this.wifiScanning = true
       this.wifiScanError = ''
       try {
-        const result = await window.toolchain.scanBoardWifi(
-          this.targetSerial,
-          this.wifiInterface || undefined
-        )
+        const result = this.isSerialMode
+          ? await window.toolchain.scanSerialWifi(
+              this.serialSession?.sessionId ?? '',
+              this.wifiInterface || undefined
+            )
+          : await window.toolchain.scanBoardWifi(
+              this.targetSerial,
+              this.wifiInterface || undefined
+            )
         if (result.error) {
           this.wifiScanError = result.error
         } else {
@@ -1337,13 +1816,21 @@ export default defineComponent({
       }
       this.wifiLoading = true
       try {
-        const result = await window.toolchain.connectBoardWifi({
-          serial: this.targetSerial,
-          interfaceName: this.wifiInterface || undefined,
-          ssid: this.wifiSsid,
-          password: this.wifiPassword,
-          hidden: this.wifiHidden
-        })
+        const result = this.isSerialMode
+          ? await window.toolchain.connectSerialWifi({
+              sessionId: this.serialSession?.sessionId ?? '',
+              interfaceName: this.wifiInterface || undefined,
+              ssid: this.wifiSsid,
+              password: this.wifiPassword,
+              hidden: this.wifiHidden
+            })
+          : await window.toolchain.connectBoardWifi({
+              serial: this.targetSerial,
+              interfaceName: this.wifiInterface || undefined,
+              ssid: this.wifiSsid,
+              password: this.wifiPassword,
+              hidden: this.wifiHidden
+            })
         this.applyBoardResult(result)
         this.wifiResult = result
         if (result.ok) {
@@ -1378,10 +1865,15 @@ export default defineComponent({
       }
       this.wiredLoading = true
       try {
-        const result = await window.toolchain.connectBoardWired({
-          serial: this.targetSerial,
-          interfaceName: this.wiredInterface || undefined
-        })
+        const result = this.isSerialMode
+          ? await window.toolchain.connectSerialWired({
+              sessionId: this.serialSession?.sessionId ?? '',
+              interfaceName: this.wiredInterface || undefined
+            })
+          : await window.toolchain.connectBoardWired({
+              serial: this.targetSerial,
+              interfaceName: this.wiredInterface || undefined
+            })
         this.applyBoardResult(result)
         this.wiredResult = result
         if (result.ok) this.$message.success(result.message)
@@ -1406,7 +1898,7 @@ export default defineComponent({
         ok: false,
         message,
         checkedAt: new Date().toISOString(),
-        serial: this.targetSerial,
+        serial: this.channelLabel || this.targetSerial,
         interfaceName: kind === 'wifi' ? this.wifiInterface || null : this.wiredInterface || null,
         ipv4: null,
         gateway: null,
@@ -1453,6 +1945,40 @@ export default defineComponent({
   font-size: 11.5px;
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.network-channel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  padding: 14px 20px;
+  margin-bottom: 16px;
+}
+
+.network-channel__copy {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+
+.network-channel__copy h2 {
+  margin: 2px 0 0;
+  color: var(--rp-ink);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.network-channel__copy p:not(.rp-section-label) {
+  max-width: 720px;
+  margin: 5px 0 0;
+  color: var(--rp-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.network-channel__switch {
+  flex: none;
 }
 
 .network-target {
@@ -1542,6 +2068,68 @@ export default defineComponent({
 
 .network-target__content {
   margin-top: 15px;
+}
+
+.serial-form {
+  margin-top: 14px;
+}
+
+.network-serial-error {
+  margin-top: 10px;
+}
+
+.serial-form__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 18px;
+  margin-top: 12px;
+}
+
+.serial-port-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.serial-port-control .network-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.serial-form .network-actions {
+  max-width: 320px;
+}
+
+.serial-session {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 14px;
+  padding: 11px 12px;
+  background: var(--rp-brand-50);
+  border: 1px solid var(--rp-line-soft);
+  border-radius: 11px;
+}
+
+.serial-session div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.serial-session span {
+  color: var(--rp-muted);
+  font-size: 10px;
+}
+
+.serial-session strong {
+  color: var(--rp-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .network-facts {
@@ -2656,6 +3244,8 @@ export default defineComponent({
 
 @media (max-width: 1080px) {
   .network-facts,
+  .serial-form__grid,
+  .serial-session,
   .network-guide__steps {
     grid-template-columns: minmax(0, 1fr);
   }

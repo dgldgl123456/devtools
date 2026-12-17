@@ -170,6 +170,60 @@ export interface BoardNetworkApplyResult {
   status: BoardNetworkStatus | null
 }
 
+export interface SerialPortDescriptor {
+  path: string
+  friendlyName: string | null
+  manufacturer: string | null
+  serialNumber: string | null
+  pnpId: string | null
+  vendorId: string | null
+  productId: string | null
+}
+
+export const SERIAL_BAUD_OPTIONS: number[] = [
+  115200, 921600, 460800, 230400, 1500000, 57600, 38400, 19200, 9600
+]
+
+export const SERIAL_DEFAULT_BAUD = 115200
+
+export interface SerialConnectRequest {
+  path: string
+  baudRate: number
+  autoBaud: boolean
+  username: string
+  password: string
+  passwordless: boolean
+}
+
+export interface SerialSessionSummary {
+  sessionId: string
+  path: string
+  baudRate: number
+  username: string
+  passwordless: boolean
+  connectedAt: string
+}
+
+export interface SerialConnectResult {
+  ok: boolean
+  message: string
+  session: SerialSessionSummary | null
+  status: BoardNetworkStatus | null
+}
+
+export interface SerialWiredConnectRequest {
+  sessionId: string
+  interfaceName?: string
+}
+
+export interface SerialWifiConnectRequest {
+  sessionId: string
+  interfaceName?: string
+  ssid: string
+  password: string
+  hidden: boolean
+}
+
 export interface PickedFile {
   path: string
   name: string
@@ -321,6 +375,13 @@ export interface ToolchainApi {
   scanBoardWifi(serial: string, interfaceName?: string): Promise<BoardWifiScanResult>
   connectBoardWired(request: BoardWiredConnectRequest): Promise<BoardNetworkApplyResult>
   connectBoardWifi(request: BoardWifiConnectRequest): Promise<BoardNetworkApplyResult>
+  listSerialPorts(): Promise<SerialPortDescriptor[]>
+  connectSerialConsole(request: SerialConnectRequest): Promise<SerialConnectResult>
+  closeSerialConsole(sessionId: string): Promise<void>
+  getSerialNetworkStatus(sessionId: string): Promise<BoardNetworkStatus>
+  scanSerialWifi(sessionId: string, interfaceName?: string): Promise<BoardWifiScanResult>
+  connectSerialWired(request: SerialWiredConnectRequest): Promise<BoardNetworkApplyResult>
+  connectSerialWifi(request: SerialWifiConnectRequest): Promise<BoardNetworkApplyResult>
   pickFile(filters?: FileFilterOption[]): Promise<PickedFile | null>
   pickDirectory(): Promise<string | null>
   hashFile(filePath: string): Promise<string>

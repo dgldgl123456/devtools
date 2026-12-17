@@ -124,8 +124,8 @@
               <div v-if="unauthorizedCount" class="rp-notice adb-unauthorized">
                 <AppIcon class="rp-notice__icon" name="alert" :size="17" />
                 <div>
-                  <strong>有 {{ unauthorizedCount }} 台设备等待授权。</strong>
-                  <span>请解锁设备屏幕，并在弹出的“允许 USB 调试”对话框中选择允许。</span>
+                  <strong>有 {{ unauthorizedCount }} 台设备的 ADB 尚未授权（unauthorized）。</strong>
+                  <span>ADB 未授权时无法下发命令；需要配网请改用调试串口，或在板端镜像中预配置 ADB 授权。</span>
                 </div>
               </div>
               <el-table :data="devices" class="device-table">
@@ -183,7 +183,7 @@
               <h3>没有发现 ADB 设备</h3>
               <p>
                 使用 USB 连接目标板并确认已开启 USB 调试，或通过下方的无线调试输入设备地址。
-                首次连接时请在设备屏幕上确认授权弹窗。
+                ADB 已可用即可直接连接；未授权时可在镜像中预配置 ADB，或改用调试串口配网。
               </p>
               <div class="adb-empty__actions">
                 <el-button :loading="scanning" @click="scanDevices(true)">
