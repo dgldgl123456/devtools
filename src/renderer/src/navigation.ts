@@ -5,8 +5,7 @@ export interface NavItem {
   label: string
   caption: string
   icon: string
-  placeholder?: boolean
-  status?: 'live' | 'placeholder'
+  status?: 'live'
 }
 
 export interface NavGroup {
@@ -52,50 +51,11 @@ export const navGroups: NavGroup[] = [
         status: 'live'
       },
       {
-        id: 'board-connect',
-        label: '板卡连接',
-        caption: '保存板卡无线 IP 并连接',
-        icon: 'link',
-        status: 'live'
-      },
-      {
         id: 'network',
         label: '一键配网',
         caption: 'USB ADB / 串口配置网络',
         icon: 'wifi',
         status: 'live'
-      },
-      {
-        id: 'firmware',
-        label: '固件烧录',
-        caption: '烧录向导与计划',
-        icon: 'upload',
-        placeholder: true,
-        status: 'placeholder'
-      },
-      {
-        id: 'serial',
-        label: '串口终端',
-        caption: '连接配置与输出',
-        icon: 'terminal',
-        placeholder: true,
-        status: 'placeholder'
-      },
-      {
-        id: 'can',
-        label: 'CAN 监视',
-        caption: '电机遥测与安全',
-        icon: 'can',
-        placeholder: true,
-        status: 'placeholder'
-      },
-      {
-        id: 'board',
-        label: '板卡检测',
-        caption: 'Studio 检查项',
-        icon: 'chip',
-        placeholder: true,
-        status: 'placeholder'
       }
     ]
   },

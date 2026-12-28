@@ -208,20 +208,59 @@
                 <p class="rp-section-label">WIRELESS ADB</p>
                 <h3 class="rp-card__title">无线调试</h3>
                 <p class="rp-card__subtitle">
-                  输入“主机:端口”格式的地址，例如 <code>192.168.1.20:5555</code>。
-                  使用前请确认设备与电脑处于同一网络，且设备已开启 ADB 网络调试。
+                  输入 IP 或“主机:端口”，例如 <code>192.168.1.20</code>（默认端口 5555）。
+                  连接成功或扫描到在线网络设备时会自动记住地址与首次记录时间，方便换插不同 SD 卡后快速找回 IP。
                 </p>
               </div>
               <span class="rp-pill rp-pill--info">真实命令</span>
             </div>
             <div class="rp-card__body wireless-card__body">
-              <el-input
+              <el-autocomplete
+                ref="addressInput"
                 v-model="address"
+                class="wireless-address-input"
                 :disabled="!adbAvailable"
-                placeholder="192.168.1.20:5555"
+                :fetch-suggestions="querySavedAddresses"
+                :trigger-on-focus="true"
+                :debounce="0"
+                :fit-input-width="true"
+                placeholder="选择已记住的 IP，或输入 IP / IP:端口"
                 clearable
                 @keyup.enter="connectWireless"
               >
+                <template #suffix>
+                  <AppIcon
+                    name="chevron-down"
+                    :size="14"
+                    class="wireless-address-input__chevron"
+                    @mousedown.prevent
+                    @click="openAddressHistory"
+                  />
+                </template>
+                <template #header>
+                  <div class="address-history__header">
+                    <span>已记住的 IP</span>
+                    <small>共 {{ savedAddresses.length }} 个 · 按最近使用排序</small>
+                  </div>
+                </template>
+                <template #default="{ item }">
+                  <div class="address-option">
+                    <span class="address-option__text">
+                      <strong>{{ item.value }}</strong>
+                      <small>首次记录于 {{ formatFullDateTime(item.record.firstRecordedAt) }}</small>
+                    </span>
+                    <button
+                      type="button"
+                      class="address-option__remove"
+                      :aria-label="`删除 ${item.value} 的记录`"
+                      title="删除这条记录"
+                      @mousedown.prevent
+                      @click.stop="removeSavedAddress(item.value)"
+                    >
+                      <AppIcon name="trash" :size="13" />
+                    </button>
+                  </div>
+                </template>
                 <template #append>
                   <el-button
                     :loading="connecting"
@@ -231,9 +270,44 @@
                     连接
                   </el-button>
                 </template>
-              </el-input>
+              </el-autocomplete>
+
+              <div class="wireless-meta">
+                <span v-if="selectedSavedAddress" class="wireless-record">
+                  <AppIcon name="clock" :size="13" />
+                  <span>
+                    首次记录于
+                    <strong>{{ formatFullDateTime(selectedSavedAddress.firstRecordedAt) }}</strong>
+                    <span class="wireless-record__sep">·</span>
+                    最近使用 {{ formatRelative(selectedSavedAddress.lastSeenAt) }}
+                  </span>
+                </span>
+                <span v-else class="wireless-meta__hint">
+                  <AppIcon name="info" :size="13" />
+                  {{
+                    savedAddresses.length
+                      ? `已记住 ${savedAddresses.length} 个地址，点击输入框或右侧箭头选择`
+                      : '还没有记住的 IP；连接成功或扫描到在线网络设备后会自动记录'
+                  }}
+                </span>
+                <el-button
+                  class="wireless-save"
+                  text
+                  size="small"
+                  :loading="savingAddress"
+                  :disabled="!adbAvailable || !address.trim()"
+                  @click="rememberCurrentAddress"
+                >
+                  <AppIcon v-if="!savingAddress" name="save" :size="13" />
+                  保存当前 IP
+                </el-button>
+              </div>
+
               <div class="wireless-tips">
                 <span><AppIcon name="info" :size="13" /> 连接成功后会自动重新扫描，设备将出现在上方列表。</span>
+                <span class="wireless-tips__note">
+                  同一地址再次使用只更新“最近使用”，首次记录时间不会被覆盖。
+                </span>
                 <span v-if="!adbAvailable" class="wireless-tips__warning">
                   当前未找到 ADB，请先完成环境诊断。
                 </span>
@@ -243,45 +317,23 @@
         </div>
       </el-tab-pane>
 
-      <el-tab-pane name="serial" lazy>
-        <template #label>
-          <span class="tab-label">
-            <AppIcon name="terminal" :size="14" />
-            串口设备
-            <span class="tab-count tab-count--muted">占位</span>
-          </span>
-        </template>
-        <SerialConsolePanel embedded />
-      </el-tab-pane>
-
-      <el-tab-pane name="can" lazy>
-        <template #label>
-          <span class="tab-label">
-            <AppIcon name="can" :size="14" />
-            CAN FD
-            <span class="tab-count tab-count--muted">占位</span>
-          </span>
-        </template>
-        <CanMonitorPanel />
-      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
 
 <script lang="ts">
 import { defineComponent } from 'vue'
-import type { AdbDevice, PageId } from '@shared/types'
+import type { AdbDevice, PageId, WirelessAddressRecord } from '@shared/types'
+import { normalizeWirelessAddress, sameWirelessAddress } from '@shared/wireless'
 import AppIcon from '../components/AppIcon.vue'
-import CanMonitorPanel from '../components/CanMonitorPanel.vue'
 import PageHeader from '../components/PageHeader.vue'
-import SerialConsolePanel from '../components/SerialConsolePanel.vue'
 import { refreshDevices, store, toErrorMessage } from '../store'
-import { adbStateLabel, formatRelative } from '../utils/format'
+import { adbStateLabel, formatFullDateTime, formatRelative } from '../utils/format'
 
 const ADB_INSTALL_URL = 'https://developer.android.com/tools/releases/platform-tools'
 
 interface OverviewTile {
-  tab: 'adb' | 'serial' | 'can'
+  tab: 'adb'
   label: string
   value: string
   hint: string
@@ -289,14 +341,21 @@ interface OverviewTile {
   tone: string
 }
 
+interface AddressSuggestion {
+  value: string
+  record: WirelessAddressRecord
+}
+
 export default defineComponent({
   name: 'DevicePage',
-  components: { PageHeader, AppIcon, SerialConsolePanel, CanMonitorPanel },
+  components: { PageHeader, AppIcon },
   data() {
     return {
-      activeTab: 'adb' as 'adb' | 'serial' | 'can',
+      activeTab: 'adb' as 'adb',
       address: '',
+      savedAddresses: [] as WirelessAddressRecord[],
       connecting: false,
+      savingAddress: false,
       disconnecting: ''
     }
   },
@@ -318,6 +377,13 @@ export default defineComponent({
     },
     unauthorizedCount(): number {
       return this.devices.filter((device) => device.state === 'unauthorized').length
+    },
+    selectedSavedAddress(): WirelessAddressRecord | null {
+      const target = normalizeWirelessAddress(this.address)
+      if (!target) return null
+      return (
+        this.savedAddresses.find((record) => sameWirelessAddress(record.address, target)) ?? null
+      )
     },
     overviewTiles(): OverviewTile[] {
       const result = this.scanResult
@@ -355,29 +421,12 @@ export default defineComponent({
           hint: adbHint,
           icon: 'plug',
           tone: adbTone
-        },
-        {
-          tab: 'serial',
-          label: '串口',
-          value: '驱动待接入',
-          hint: '布局与参数已就绪',
-          icon: 'terminal',
-          tone: 'neutral'
-        },
-        {
-          tab: 'can',
-          label: 'CAN FD',
-          value: '通道待接入',
-          hint: 'ZLG 参数与遥测占位',
-          icon: 'can',
-          tone: 'neutral'
         }
       ]
     }
   },
   mounted() {
-    const preferred = store.settings.defaultTransport
-    if (preferred === 'serial' || preferred === 'can') this.activeTab = preferred
+    void this.loadSavedAddresses()
     if (!this.scanResult && !this.scanning) {
       void this.scanDevices(false)
     }
@@ -390,6 +439,7 @@ export default defineComponent({
       if (this.scanning) return
       try {
         const result = await refreshDevices()
+        await this.loadSavedAddresses()
         if (notify) {
           if (!result.available) {
             this.$message.warning('未找到 ADB，请先查看环境诊断')
@@ -407,20 +457,108 @@ export default defineComponent({
         if (notify) this.$message.error(toErrorMessage(error))
       }
     },
+    async loadSavedAddresses(): Promise<void> {
+      try {
+        this.savedAddresses = await window.toolchain.listWirelessAddresses()
+      } catch (error) {
+        console.warn('读取已记住的无线 IP 失败', error)
+      }
+    },
+    querySavedAddresses(query: string, callback: (items: AddressSuggestion[]) => void): void {
+      const keyword = String(query ?? '')
+        .trim()
+        .toLowerCase()
+      // Focusing the field (or pressing the arrow) sends the current value as the
+      // query. When it already equals a remembered address, show the whole list
+      // so the dropdown behaves like a history picker instead of a single match.
+      const exactSaved = this.savedAddresses.some(
+        (record) => record.address.toLowerCase() === keyword
+      )
+      const items = this.savedAddresses
+        .filter(
+          (record) =>
+            !keyword || exactSaved || record.address.toLowerCase().includes(keyword)
+        )
+        .map((record) => ({ value: record.address, record }))
+      callback(items)
+    },
+    openAddressHistory(): void {
+      const input = this.$refs.addressInput as { handleKeyEnter?: () => void } | undefined
+      input?.handleKeyEnter?.()
+    },
+    refreshAddressSuggestions(): void {
+      // Autocomplete keeps a snapshot of suggestions while the popper is open.
+      // Reset its open flag and run the same path as pressing Enter so the list
+      // is rebuilt from the updated savedAddresses without changing the query.
+      const input = this.$refs.addressInput as
+        | { activated?: boolean; handleKeyEnter?: () => void }
+        | undefined
+      if (!input) return
+      input.activated = false
+      input.handleKeyEnter?.()
+    },
+    resolveAddressInput(): string | null {
+      const raw = this.address.trim()
+      if (!raw) {
+        this.$message.warning('请输入或选择一个 IP 地址')
+        return null
+      }
+      const target = normalizeWirelessAddress(raw)
+      if (!target) {
+        this.$message.warning('IP 地址格式不正确，请输入 IP 或“IP:端口”，例如 192.168.1.20')
+        return null
+      }
+      return target
+    },
+    async rememberCurrentAddress(): Promise<void> {
+      if (this.savingAddress) return
+      const target = this.resolveAddressInput()
+      if (!target) return
+      const existed = this.savedAddresses.some((record) =>
+        sameWirelessAddress(record.address, target)
+      )
+      this.savingAddress = true
+      try {
+        const records = await window.toolchain.saveWirelessAddress(target)
+        this.savedAddresses = records
+        this.address = target
+        const record = records.find((item) => sameWirelessAddress(item.address, target))
+        if (existed) {
+          this.$message.success(
+            `地址已在记录中，首次记录时间保持不变（${formatFullDateTime(record?.firstRecordedAt)}）`
+          )
+        } else {
+          this.$message.success(
+            `已记住 ${target}，首次记录时间 ${formatFullDateTime(record?.firstRecordedAt)}`
+          )
+        }
+      } catch (error) {
+        this.$message.error(toErrorMessage(error))
+      } finally {
+        this.savingAddress = false
+      }
+    },
+    async removeSavedAddress(target: string): Promise<void> {
+      try {
+        this.savedAddresses = await window.toolchain.forgetWirelessAddress(target)
+        this.refreshAddressSuggestions()
+        this.$message.success(`已删除 ${target} 的记录`)
+      } catch (error) {
+        this.$message.error(toErrorMessage(error))
+      }
+    },
     async connectWireless(): Promise<void> {
       if (!this.adbAvailable || this.connecting) return
-      const target = this.address.trim()
-      if (!target) {
-        this.$message.warning('请输入“主机:端口”格式的设备地址')
-        return
-      }
+      const target = this.resolveAddressInput()
+      if (!target) return
       this.connecting = true
       try {
         const result = await window.toolchain.connectAdb(target)
         if (result.ok) {
           this.$message.success(result.message)
-          this.address = ''
+          this.address = target
           await this.scanDevices(false)
+          await this.loadSavedAddresses()
         } else {
           this.$message.warning(result.message)
         }
@@ -476,6 +614,9 @@ export default defineComponent({
     },
     formatRelative(value: string): string {
       return formatRelative(value)
+    },
+    formatFullDateTime(value: string): string {
+      return formatFullDateTime(value)
     }
   }
 })
@@ -866,6 +1007,65 @@ export default defineComponent({
   padding-top: 14px;
 }
 
+.wireless-address-input {
+  width: 100%;
+}
+
+.wireless-address-input__chevron {
+  color: #7a8da6;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.wireless-address-input__chevron:hover {
+  color: var(--rp-brand-600);
+}
+
+.wireless-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  margin-top: 8px;
+  color: var(--rp-muted);
+  font-size: 10.5px;
+}
+
+.wireless-record,
+.wireless-meta__hint {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wireless-record {
+  color: #496d83;
+}
+
+.wireless-record strong {
+  color: var(--rp-brand-800);
+  font-weight: 700;
+}
+
+.wireless-record__sep {
+  margin: 0 2px;
+  color: var(--rp-faint);
+}
+
+.wireless-save {
+  flex: none;
+  margin: 0 !important;
+  padding: 4px 6px;
+  font-size: 10.5px;
+}
+
+.wireless-save .app-icon {
+  margin-right: 3px;
+}
+
 .wireless-tips {
   display: flex;
   flex-wrap: wrap;
@@ -884,6 +1084,83 @@ export default defineComponent({
 
 .wireless-tips__warning {
   color: #a15c07;
+}
+
+/* The suggestion list is teleported to <body>; these slot classes still carry
+   the component scope id, so the option layout stays scoped and safe. */
+.address-history__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 4px;
+  color: var(--rp-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.address-history__header span {
+  color: var(--rp-ink);
+  font-weight: 700;
+}
+
+.address-history__header small {
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.address-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 38px;
+  padding: 6px 0;
+  line-height: 1.35;
+}
+
+.address-option__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.address-option__text strong {
+  overflow: hidden;
+  color: var(--rp-ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.address-option__text small {
+  color: var(--rp-muted);
+  font-size: 10.5px;
+}
+
+.address-option__remove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: #8b9bb0;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    color 0.2s ease,
+    background 0.2s ease;
+}
+
+.address-option__remove:hover {
+  color: #b42318;
+  background: #fdecea;
 }
 
 @keyframes device-spin {

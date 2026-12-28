@@ -22,7 +22,8 @@ import type {
   SerialConnectRequest,
   SerialWiredConnectRequest,
   SerialWifiConnectRequest,
-  ToolchainApi
+  ToolchainApi,
+  WirelessAddressRecord
 } from '../shared/types'
 
 const api: ToolchainApi = {
@@ -33,6 +34,12 @@ const api: ToolchainApi = {
     ipcRenderer.invoke('devices:connect-adb', address),
   disconnectAdb: (address?: string): Promise<AdbActionResult> =>
     ipcRenderer.invoke('devices:disconnect-adb', address),
+  listWirelessAddresses: (): Promise<WirelessAddressRecord[]> =>
+    ipcRenderer.invoke('devices:addresses-list'),
+  saveWirelessAddress: (address: string): Promise<WirelessAddressRecord[]> =>
+    ipcRenderer.invoke('devices:addresses-save', address),
+  forgetWirelessAddress: (address: string): Promise<WirelessAddressRecord[]> =>
+    ipcRenderer.invoke('devices:addresses-forget', address),
   getBoardNetworkStatus: (serial: string): Promise<BoardNetworkStatus> =>
     ipcRenderer.invoke('network:status', serial),
   scanBoardWifi: (serial: string, interfaceName?: string): Promise<BoardWifiScanResult> =>

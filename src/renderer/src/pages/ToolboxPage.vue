@@ -25,10 +25,6 @@
             <i></i>
             可使用 {{ counts.live }}
           </span>
-          <span class="count-pill count-pill--placeholder">
-            <i></i>
-            界面占位 {{ counts.placeholder }}
-          </span>
           <span class="count-pill count-pill--planned">
             <i></i>
             规划中 {{ counts.planned }}
@@ -147,7 +143,7 @@ import type { PageId } from '@shared/types'
 import AppIcon from '../components/AppIcon.vue'
 import PageHeader from '../components/PageHeader.vue'
 
-type ToolStatus = 'live' | 'placeholder' | 'planned'
+type ToolStatus = 'live' | 'planned'
 
 interface ToolEntry {
   id: string
@@ -204,54 +200,6 @@ const TOOLS: ToolEntry[] = [
     status: 'live',
     tags: ['USB ADB', 'Wi-Fi', 'DHCP'],
     page: 'network'
-  },
-  {
-    id: 'firmware',
-    title: '固件烧录',
-    description: '按目标通道选择镜像、校验文件并生成烧录计划，烧录执行器将在后续接入。',
-    icon: 'upload',
-    tone: 'neutral',
-    category: 'firmware',
-    categoryLabel: '固件',
-    status: 'placeholder',
-    tags: ['烧录计划', 'SHA-256', 'ADB / CAN'],
-    page: 'firmware'
-  },
-  {
-    id: 'board',
-    title: '板卡检测',
-    description: '对齐 Studio 的板卡快照、USB 3.0、BMS、软件升级与四路 CAN 检查项。',
-    icon: 'chip',
-    tone: 'neutral',
-    category: 'firmware',
-    categoryLabel: '固件',
-    status: 'placeholder',
-    tags: ['快照', 'BMS', 'CAN'],
-    page: 'board'
-  },
-  {
-    id: 'serial',
-    title: '串口终端',
-    description: '预览串口连接配置与终端交互布局，驱动程序接入后用于实时收发日志。',
-    icon: 'terminal',
-    tone: 'neutral',
-    category: 'debug',
-    categoryLabel: '调试',
-    status: 'placeholder',
-    tags: ['串口', '115200', '终端'],
-    page: 'serial'
-  },
-  {
-    id: 'can',
-    title: 'CAN 监视',
-    description: '查看 ZLG CAN FD 连接参数、电机 ID 遥测表与零力矩通信安全提示。',
-    icon: 'can',
-    tone: 'neutral',
-    category: 'debug',
-    categoryLabel: '调试',
-    status: 'placeholder',
-    tags: ['CAN FD', 'ZLG', '电机遥测'],
-    page: 'can'
   },
   {
     id: 'model3d',
@@ -429,7 +377,7 @@ export default defineComponent({
           result[tool.status] += 1
           return result
         },
-        { live: 0, placeholder: 0, planned: 0 } as Record<ToolStatus, number>
+        { live: 0, planned: 0 } as Record<ToolStatus, number>
       )
     }
   },
@@ -447,17 +395,14 @@ export default defineComponent({
     },
     actionLabel(tool: ToolEntry): string {
       if (tool.status === 'planned') return '查看规划'
-      if (tool.status === 'placeholder') return '查看界面占位'
       return '打开工具'
     },
     statusLabel(status: ToolStatus): string {
       if (status === 'live') return '可使用'
-      if (status === 'placeholder') return '界面占位'
       return '规划中'
     },
     statusPillClass(status: ToolStatus): string {
       if (status === 'live') return 'rp-pill--success'
-      if (status === 'placeholder') return ''
       return 'rp-pill--info'
     },
     resetFilters(): void {

@@ -123,7 +123,7 @@
           <div>
             <p class="rp-section-label">SCOPE</p>
             <h3 class="rp-card__title">功能边界</h3>
-            <p class="rp-card__subtitle">明确区分已经接入本机能力的功能与界面占位。</p>
+            <p class="rp-card__subtitle">已接入本机能力的功能一览。</p>
           </div>
         </div>
         <div class="rp-card__body boundary-card__body">
@@ -134,15 +134,6 @@
             </div>
             <ul>
               <li v-for="item in liveFeatures" :key="item">{{ item }}</li>
-            </ul>
-          </div>
-          <div class="boundary-column boundary-column--placeholder">
-            <div class="boundary-column__title">
-              <span><AppIcon name="info" :size="14" /></span>
-              界面占位 / 规划中
-            </div>
-            <ul>
-              <li v-for="item in placeholderFeatures" :key="item">{{ item }}</li>
             </ul>
           </div>
         </div>
@@ -210,13 +201,6 @@ export default defineComponent({
         '设置持久化与本机目录打开',
         '固件文件选择与 SHA-256 校验',
         '本地 URDF 渲染（STL / DAE / OBJ + 基础几何体）、关节调节与姿态复制'
-      ],
-      placeholderFeatures: [
-        '固件烧录执行器',
-        '串口端口枚举、连接与实时终端',
-        'ZLG CAN FD 适配器通道与电机遥测',
-        '板卡检测执行器与板端 TUI 调用',
-        '软件包升级、网络诊断、批量任务与插件市场'
       ]
     }
   },

@@ -52,6 +52,11 @@ import {
   setSerialBackendForTesting
 } from './serial'
 import { readSettings, settingsFilePath, writeSettings } from './settings'
+import {
+  forgetWirelessAddress,
+  listWirelessAddresses,
+  saveWirelessAddress
+} from './wirelessAddresses'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -195,6 +200,14 @@ function registerIpcHandlers(): void {
         message: `ADB 扫描完成：发现 ${result.devices.length} 台设备`,
         detail: result.devices.map((device) => `${device.serial} (${device.state})`).join('、')
       })
+      for (const device of result.devices) {
+        if (device.state !== 'device' || device.transport !== '网络') continue
+        try {
+          await saveWirelessAddress(device.serial, result.checkedAt)
+        } catch {
+          // 记录无线地址失败不应影响设备扫描结果
+        }
+      }
     }
     return result
   })
@@ -207,8 +220,25 @@ function registerIpcHandlers(): void {
       message: result.ok ? 'ADB 网络连接成功' : 'ADB 网络连接失败',
       detail: result.message
     })
+    if (result.ok) {
+      try {
+        await saveWirelessAddress(address, result.checkedAt)
+      } catch {
+        // 连接已成功，记录失败不影响本次连接结果
+      }
+    }
     return result
   })
+
+  ipcMain.handle('devices:addresses-list', async () => listWirelessAddresses())
+
+  ipcMain.handle('devices:addresses-save', async (_event, address: string) =>
+    saveWirelessAddress(address)
+  )
+
+  ipcMain.handle('devices:addresses-forget', async (_event, address: string) =>
+    forgetWirelessAddress(address)
+  )
 
   ipcMain.handle('devices:disconnect-adb', async (_event, address?: string) => {
     const result = await disconnectAdb(address)

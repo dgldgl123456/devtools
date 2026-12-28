@@ -9,12 +9,7 @@ export type PageId =
   | 'env'
   | 'toolbox'
   | 'devices'
-  | 'board-connect'
   | 'network'
-  | 'firmware'
-  | 'serial'
-  | 'can'
-  | 'board'
   | 'model3d'
   | 'reports'
   | 'logs'
@@ -97,6 +92,15 @@ export interface AdbActionResult {
   ok: boolean
   message: string
   checkedAt: string
+}
+
+export interface WirelessAddressRecord {
+  /** Normalized address, e.g. 192.168.1.20:5555 */
+  address: string
+  /** First time this address was recorded (ISO 8601). Never overwritten. */
+  firstRecordedAt: string
+  /** Last successful connect, online scan observation or manual save (ISO 8601). */
+  lastSeenAt: string
 }
 
 export type BoardNetworkPrivilege = 'root' | 'sudo' | 'none' | 'unknown'
@@ -304,12 +308,7 @@ export const PAGE_IDS: PageId[] = [
   'env',
   'toolbox',
   'devices',
-  'board-connect',
   'network',
-  'firmware',
-  'serial',
-  'can',
-  'board',
   'model3d',
   'reports',
   'logs',
@@ -377,6 +376,9 @@ export interface ToolchainApi {
   scanAdb(): Promise<AdbScanResult>
   connectAdb(address: string): Promise<AdbActionResult>
   disconnectAdb(address?: string): Promise<AdbActionResult>
+  listWirelessAddresses(): Promise<WirelessAddressRecord[]>
+  saveWirelessAddress(address: string): Promise<WirelessAddressRecord[]>
+  forgetWirelessAddress(address: string): Promise<WirelessAddressRecord[]>
   getBoardNetworkStatus(serial: string): Promise<BoardNetworkStatus>
   scanBoardWifi(serial: string, interfaceName?: string): Promise<BoardWifiScanResult>
   connectBoardWired(request: BoardWiredConnectRequest): Promise<BoardNetworkApplyResult>

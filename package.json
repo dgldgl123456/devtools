@@ -18,7 +18,8 @@
     "build": "npm run typecheck && electron-vite build",
     "test:ui": "npm run build && node scripts/verify-ui.cjs",
     "package": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder --win nsis"
+    "dist": "npm run build && electron-builder --win nsis",
+    "dist:linux": "npm run build && electron-builder --linux AppImage"
   },
   "dependencies": {
     "element-plus": "2.14.9",
@@ -66,7 +67,8 @@
     "asar": true,
     "npmRebuild": false,
     "asarUnpack": [
-      "node_modules/@serialport/bindings-cpp/prebuilds/win32-x64/**"
+      "node_modules/@serialport/bindings-cpp/prebuilds/win32-x64/**",
+      "node_modules/@serialport/bindings-cpp/prebuilds/linux-x64/**"
     ],
     "win": {
       "target": [
@@ -91,6 +93,19 @@
         "zh_CN"
       ],
       "language": "2052"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "Development",
+      "artifactName": "RoboParty-Toolchain-${version}-${arch}.${ext}"
     }
   }
 }

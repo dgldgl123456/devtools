@@ -324,24 +324,6 @@ export default defineComponent({
           icon: 'wifi'
         },
         {
-          page: 'firmware',
-          title: '固件烧录',
-          caption: '烧录向导与计划生成',
-          icon: 'upload'
-        },
-        {
-          page: 'serial',
-          title: '串口终端',
-          caption: '连接配置与输出面板',
-          icon: 'terminal'
-        },
-        {
-          page: 'can',
-          title: 'CAN 监视',
-          caption: '电机遥测与安全提醒',
-          icon: 'can'
-        },
-        {
           page: 'model3d',
           title: '3D 模型',
           caption: 'URDF 渲染与关节调节',
@@ -488,16 +470,8 @@ export default defineComponent({
           state: connected ? 'done' : env && adbTool?.status === 'ready' ? 'active' : 'pending'
         },
         {
-          id: 'firmware',
-          number: 3,
-          title: '准备固件烧录',
-          subtitle: '选择目标与镜像，生成并保存烧录计划',
-          page: 'firmware',
-          state: connected ? 'active' : 'pending'
-        },
-        {
           id: 'reports',
-          number: 4,
+          number: 3,
           title: '归档诊断结果',
           subtitle: this.reportsCount ? `已归档 ${this.reportsCount} 份报告` : '把诊断结果保存到报告中心',
           page: 'reports',

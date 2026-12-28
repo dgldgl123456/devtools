@@ -90,18 +90,13 @@ import AppIcon from './components/AppIcon.vue'
 import logo from './assets/roboparty.png'
 import { navGroups } from './navigation'
 import AboutPage from './pages/AboutPage.vue'
-import BoardConnectPage from './pages/BoardConnectPage.vue'
-import BoardPage from './pages/BoardPage.vue'
-import CanMonitorPage from './pages/CanMonitorPage.vue'
 import DashboardPage from './pages/DashboardPage.vue'
 import DevicePage from './pages/DevicePage.vue'
 import EnvironmentPage from './pages/EnvironmentPage.vue'
-import FirmwarePage from './pages/FirmwarePage.vue'
 import LogsPage from './pages/LogsPage.vue'
 import Model3DPage from './pages/Model3DPage.vue'
 import NetworkPage from './pages/NetworkPage.vue'
 import ReportsPage from './pages/ReportsPage.vue'
-import SerialConsolePage from './pages/SerialConsolePage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 import ToolboxPage from './pages/ToolboxPage.vue'
 import { goTo, loadInitialData, store } from './store'
@@ -111,12 +106,7 @@ const PAGE_COMPONENTS: Record<PageId, string> = {
   env: 'EnvironmentPage',
   toolbox: 'ToolboxPage',
   devices: 'DevicePage',
-  'board-connect': 'BoardConnectPage',
   network: 'NetworkPage',
-  firmware: 'FirmwarePage',
-  serial: 'SerialConsolePage',
-  can: 'CanMonitorPage',
-  board: 'BoardPage',
   model3d: 'Model3DPage',
   reports: 'ReportsPage',
   logs: 'LogsPage',
@@ -132,12 +122,7 @@ export default defineComponent({
     EnvironmentPage,
     ToolboxPage,
     DevicePage,
-    BoardConnectPage,
     NetworkPage,
-    FirmwarePage,
-    SerialConsolePage,
-    CanMonitorPage,
-    BoardPage,
     Model3DPage,
     ReportsPage,
     LogsPage,

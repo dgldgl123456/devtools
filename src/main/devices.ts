@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { performance } from 'node:perf_hooks'
 import type { AdbActionResult, AdbDevice, AdbScanResult } from '../shared/types'
+import { normalizeWirelessAddress } from '../shared/wireless'
 import { resolveExecutable } from './environment'
 
 export interface AdbCommandResult {
@@ -152,11 +153,7 @@ export async function scanAdbDevices(): Promise<AdbScanResult> {
 }
 
 function normalizeAddress(input: string): string | null {
-  const address = String(input ?? '').trim()
-  if (!/^[A-Za-z0-9][A-Za-z0-9.-]*:\d{1,5}$/.test(address)) return null
-  const port = Number(address.split(':').pop())
-  if (!Number.isFinite(port) || port < 1 || port > 65535) return null
-  return address
+  return normalizeWirelessAddress(input)
 }
 
 function commandMessage(result: AdbCommandResult, fallback: string): string {
