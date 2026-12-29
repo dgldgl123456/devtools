@@ -19,9 +19,6 @@
 import { defineComponent } from 'vue'
 
 const ICONS: Record<string, string[]> = {
-  dashboard: [
-    'M3 10.8 12 3l9 7.8V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z'
-  ],
   activity: ['M22 12h-4l-3 9L9 3l-3 9H2'],
   env: [
     'M22 12h-4l-3 9L9 3l-3 9H2',

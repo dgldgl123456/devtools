@@ -148,7 +148,7 @@ function resolveAssetPath(
     }
 
     if (/^[a-z][a-z\d+.-]*:\/\//i.test(filename)) {
-      warnings.push(`不支持远程资源，3D 模型页不访问网络：${filename}`)
+      warnings.push(`不支持远程资源，真机调试页不访问网络：${filename}`)
       return null
     }
 

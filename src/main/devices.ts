@@ -15,7 +15,8 @@ export interface AdbCommandResult {
 export function runAdb(
   adbPath: string,
   args: string[],
-  timeout = 15000
+  timeout = 15000,
+  maxBuffer = 2 * 1024 * 1024
 ): Promise<AdbCommandResult> {
   return new Promise((resolve) => {
     execFile(
@@ -24,7 +25,7 @@ export function runAdb(
       {
         windowsHide: true,
         timeout,
-        maxBuffer: 2 * 1024 * 1024,
+        maxBuffer,
         encoding: 'utf8'
       },
       (error, stdout, stderr) => {
@@ -161,31 +162,106 @@ function commandMessage(result: AdbCommandResult, fallback: string): string {
   return text ? text.slice(0, 320) : fallback
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+interface DeviceStateProbe {
+  readable: boolean
+  state: string | null
+  device: AdbDevice | null
+}
+
+async function probeDeviceState(adbPath: string, address: string): Promise<DeviceStateProbe> {
+  const result = await runAdb(adbPath, ['devices', '-l'], 8000)
+  if (!result.ok) return { readable: false, state: null, device: null }
+  const wanted = address.toLowerCase()
+  const device =
+    parseDevices(result.stdout).find((item) => item.serial.toLowerCase() === wanted) ?? null
+  return { readable: true, state: device?.state ?? null, device }
+}
+
+/**
+ * `adb connect` 成功只说明连接请求被发出（甚至可能返回 “already connected”
+ * 但设备实际是 offline）。这里再读取 `adb devices -l` 确认设备真的在线，
+ * 避免界面把离线 / 未授权设备显示成已连接。
+ */
+async function waitForOnlineDevice(
+  adbPath: string,
+  address: string,
+  attempts = 6,
+  intervalMs = 350
+): Promise<DeviceStateProbe> {
+  let last: DeviceStateProbe = { readable: true, state: null, device: null }
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    last = await probeDeviceState(adbPath, address)
+    if (last.state === 'device' || last.state === 'unauthorized') return last
+    if (attempt < attempts - 1) await delay(intervalMs)
+  }
+  return last
+}
+
 export async function connectAdb(addressInput: string): Promise<AdbActionResult> {
-  const checkedAt = new Date().toISOString()
   const address = normalizeAddress(addressInput)
   if (!address) {
     return {
       ok: false,
-      message: '请输入“主机:端口”格式的地址，例如 192.168.1.20:5555。',
-      checkedAt
+      message: 'IP 地址格式无效，请输入 IP 或“主机:端口”，例如 192.168.1.20 或 192.168.1.20:5555。',
+      checkedAt: new Date().toISOString()
     }
   }
 
   const adbPath = await resolveExecutable('adb')
   if (!adbPath) {
-    return { ok: false, message: '未找到 adb，请先完成环境诊断。', checkedAt }
+    return {
+      ok: false,
+      message: '未找到 adb，请先完成环境诊断。',
+      checkedAt: new Date().toISOString()
+    }
   }
 
-  const result = await runAdb(adbPath, ['connect', address], 20000)
-  const message = commandMessage(result, result.ok ? '已执行 adb connect' : '连接失败')
-  const ok = result.ok && /connected to/i.test(`${result.stdout}\n${result.stderr}`)
+  let result = await runAdb(adbPath, ['connect', address], 20000)
+  let message = commandMessage(result, result.ok ? '已执行 adb connect' : '连接失败')
+  let probe = await waitForOnlineDevice(adbPath, address)
 
-  return {
-    ok,
-    message: ok ? `已连接 ${address}` : message || `无法连接 ${address}`,
-    checkedAt
+  // 旧的 offline 记录会让 adb 只回一句 “already connected” 而不真正重连；
+  // 此时先断开再重连一次，再以设备列表状态为准。
+  if (probe.state === 'offline' && /already connected/i.test(`${result.stdout}\n${result.stderr}`)) {
+    await runAdb(adbPath, ['disconnect', address], 8000)
+    result = await runAdb(adbPath, ['connect', address], 20000)
+    message = commandMessage(result, result.ok ? '已执行 adb connect' : '连接失败')
+    probe = await waitForOnlineDevice(adbPath, address)
   }
+
+  const checkedAt = new Date().toISOString()
+  if (probe.state === 'device') {
+    return { ok: true, message: `已连接 ${address}（ADB 已验证在线）`, checkedAt }
+  }
+  if (probe.state === 'unauthorized') {
+    return {
+      ok: false,
+      message: `设备 ${address} 未授权：请在机器人上确认 ADB 调试授权（或使用已预配置 ADB 的镜像）。`,
+      checkedAt
+    }
+  }
+  if (probe.state === 'offline') {
+    return {
+      ok: false,
+      message: `设备 ${address} 显示 offline：地址可达但调试服务未正常响应，请确认机器人已开启网络 ADB（如 adb tcpip 5555）。`,
+      checkedAt
+    }
+  }
+  if (probe.state) {
+    return {
+      ok: false,
+      message: `设备 ${address} 当前状态为 ${probe.state}，尚未就绪。`,
+      checkedAt
+    }
+  }
+  if (!probe.readable) {
+    return { ok: false, message: message || `无法确认 ${address} 的 ADB 状态`, checkedAt }
+  }
+  return { ok: false, message: message || `无法连接 ${address}`, checkedAt }
 }
 
 export async function disconnectAdb(addressInput?: string): Promise<AdbActionResult> {

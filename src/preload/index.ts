@@ -16,12 +16,12 @@ import type {
   ModelSessionInfo,
   ModelSessionRequest,
   PickedFile,
-  ReportDocument,
-  ReportRecord,
-  SaveReportPayload,
+  RobotModelFetchResult,
   SerialConnectRequest,
   SerialWiredConnectRequest,
   SerialWifiConnectRequest,
+  SshCredentialState,
+  SshModelFetchRequest,
   ToolchainApi,
   WirelessAddressRecord
 } from '../shared/types'
@@ -69,19 +69,16 @@ const api: ToolchainApi = {
     ipcRenderer.invoke('model:read-file', filePath),
   createModelSession: (request: ModelSessionRequest): Promise<ModelSessionInfo> =>
     ipcRenderer.invoke('model:create-session', request),
+  fetchRobotModel: (serial?: string): Promise<RobotModelFetchResult> =>
+    ipcRenderer.invoke('model:fetch-robot', serial),
+  fetchRobotModelViaSsh: (request: SshModelFetchRequest): Promise<RobotModelFetchResult> =>
+    ipcRenderer.invoke('model:fetch-robot-ssh', request),
+  getSshCredentials: (): Promise<SshCredentialState> => ipcRenderer.invoke('ssh:credentials-get'),
   readSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:read'),
   writeSettings: (settings: AppSettings): Promise<AppSettings> =>
     ipcRenderer.invoke('settings:write', settings),
   listLogs: (limit?: number): Promise<LogEntry[]> => ipcRenderer.invoke('logs:list', limit),
   clearLogs: (): Promise<void> => ipcRenderer.invoke('logs:clear'),
-  listReports: (): Promise<ReportRecord[]> => ipcRenderer.invoke('reports:list'),
-  readReport: (filePath: string): Promise<ReportDocument> =>
-    ipcRenderer.invoke('reports:read', filePath),
-  saveReport: (payload: SaveReportPayload): Promise<ReportRecord> =>
-    ipcRenderer.invoke('reports:save', payload),
-  openReport: (filePath: string): Promise<void> => ipcRenderer.invoke('reports:open', filePath),
-  revealReport: (filePath: string): Promise<void> => ipcRenderer.invoke('reports:reveal', filePath),
-  deleteReport: (filePath: string): Promise<void> => ipcRenderer.invoke('reports:delete', filePath),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:open-external', url),
   openPath: (target: string): Promise<string> => ipcRenderer.invoke('shell:open-path', target),
   copyText: (text: string): Promise<void> => ipcRenderer.invoke('clipboard:write', text)

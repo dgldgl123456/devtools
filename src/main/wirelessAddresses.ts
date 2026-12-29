@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { WirelessAddressRecord } from '../shared/types'
-import { normalizeWirelessAddress } from '../shared/wireless'
+import { normalizeSshAddress } from '../shared/wireless'
 import { appendLog } from './logger'
 
 const MAX_RECORDS = 200
@@ -29,6 +29,18 @@ export function wirelessAddressesFilePath(): string {
   return join(app.getPath('userData'), 'wireless-addresses.json')
 }
 
+/**
+ * History now stores SSH endpoints (default port 22). Early builds saved ADB
+ * endpoints with the default 5555 port; migrate those to SSH default port 22
+ * while keeping the original firstRecordedAt timestamp.
+ */
+function normalizeHistoryAddress(input: string): string | null {
+  const raw = String(input ?? '').trim()
+  if (!raw) return null
+  const legacyAdb = /^([A-Za-z0-9][A-Za-z0-9.-]*):5555$/i.exec(raw)
+  return legacyAdb ? normalizeSshAddress(legacyAdb[1]) : normalizeSshAddress(raw)
+}
+
 function toIsoTimestamp(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) return null
   const time = new Date(value).getTime()
@@ -50,7 +62,7 @@ export function sanitizeWirelessAddressRecords(input: unknown): WirelessAddressR
   for (const entry of input) {
     if (!entry || typeof entry !== 'object') continue
     const raw = entry as Partial<WirelessAddressRecord>
-    const address = normalizeWirelessAddress(typeof raw.address === 'string' ? raw.address : '')
+    const address = normalizeHistoryAddress(typeof raw.address === 'string' ? raw.address : '')
     if (!address) continue
     const first = toIsoTimestamp(raw.firstRecordedAt) ?? toIsoTimestamp(raw.lastSeenAt)
     if (!first) continue
@@ -95,7 +107,7 @@ async function writeRecords(records: WirelessAddressRecord[]): Promise<void> {
   await writeFile(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
 }
 
-/** All remembered wireless addresses, most recently used first. */
+/** All remembered SSH endpoints, most recently used first. */
 export function listWirelessAddresses(): Promise<WirelessAddressRecord[]> {
   return enqueue(readRecords)
 }
@@ -109,9 +121,9 @@ export function saveWirelessAddress(
   at: string | Date = new Date()
 ): Promise<WirelessAddressRecord[]> {
   return enqueue(async () => {
-    const address = normalizeWirelessAddress(input)
+    const address = normalizeHistoryAddress(input)
     if (!address) {
-      throw new Error('IP 地址格式无效，请输入 IP 或“IP:端口”，例如 192.168.1.20:5555。')
+      throw new Error('IP 地址格式无效，请输入 IP 或“IP:端口”，例如 192.168.1.20 或 192.168.1.20:22。')
     }
     const rawTimestamp = at instanceof Date ? at.toISOString() : at
     const timestamp = toIsoTimestamp(rawTimestamp) ?? new Date().toISOString()
@@ -125,7 +137,7 @@ export function saveWirelessAddress(
       await appendLog({
         level: 'success',
         scope: 'adb',
-        message: `已记住无线 IP：${address}`,
+        message: `已记住无线 IP（SSH）：${address}`,
         detail: `首次记录时间 ${timestamp}`
       })
     }
@@ -137,7 +149,7 @@ export function saveWirelessAddress(
 
 export function forgetWirelessAddress(input: string): Promise<WirelessAddressRecord[]> {
   return enqueue(async () => {
-    const address = normalizeWirelessAddress(input)
+    const address = normalizeHistoryAddress(input)
     if (!address) return readRecords()
     const records = await readRecords()
     const next = records.filter((record) => record.address.toLowerCase() !== address.toLowerCase())
@@ -146,7 +158,7 @@ export function forgetWirelessAddress(input: string): Promise<WirelessAddressRec
       await appendLog({
         level: 'info',
         scope: 'adb',
-        message: `已移除已记住的无线 IP：${address}`
+        message: `已移除已记住的无线 IP（SSH）：${address}`
       })
     }
     return next

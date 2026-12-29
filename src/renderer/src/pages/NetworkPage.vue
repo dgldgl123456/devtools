@@ -9,7 +9,7 @@
         <el-button :loading="headerRefreshing" :disabled="operationBusy" @click="refreshActive">
           {{ refreshLabel }}
         </el-button>
-        <el-button @click="navigate('devices')">设备连接</el-button>
+        <el-button @click="navigate('model3d')">真机调试</el-button>
       </template>
     </PageHeader>
 

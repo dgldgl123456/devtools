@@ -1,4 +1,4 @@
-import type { LogLevel, ReportKind, TransportId } from '@shared/types'
+import type { LogLevel, TransportId } from '@shared/types'
 
 function pad(value: number): string {
   return String(value).padStart(2, '0')
@@ -63,12 +63,6 @@ export function fileTimestamp(date = new Date()): string {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
     date.getHours()
   )}${pad(date.getMinutes())}`
-}
-
-export function reportKindLabel(kind: ReportKind | string): string {
-  if (kind === 'environment') return '环境诊断'
-  if (kind === 'firmware-plan') return '烧录计划'
-  return '其他报告'
 }
 
 export function logLevelLabel(level: LogLevel): string {

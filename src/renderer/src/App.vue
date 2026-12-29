@@ -90,25 +90,17 @@ import AppIcon from './components/AppIcon.vue'
 import logo from './assets/roboparty.png'
 import { navGroups } from './navigation'
 import AboutPage from './pages/AboutPage.vue'
-import DashboardPage from './pages/DashboardPage.vue'
-import DevicePage from './pages/DevicePage.vue'
 import EnvironmentPage from './pages/EnvironmentPage.vue'
 import LogsPage from './pages/LogsPage.vue'
 import Model3DPage from './pages/Model3DPage.vue'
 import NetworkPage from './pages/NetworkPage.vue'
-import ReportsPage from './pages/ReportsPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
-import ToolboxPage from './pages/ToolboxPage.vue'
 import { goTo, loadInitialData, store } from './store'
 
 const PAGE_COMPONENTS: Record<PageId, string> = {
-  dashboard: 'DashboardPage',
   env: 'EnvironmentPage',
-  toolbox: 'ToolboxPage',
-  devices: 'DevicePage',
   network: 'NetworkPage',
   model3d: 'Model3DPage',
-  reports: 'ReportsPage',
   logs: 'LogsPage',
   settings: 'SettingsPage',
   about: 'AboutPage'
@@ -118,13 +110,9 @@ export default defineComponent({
   name: 'App',
   components: {
     AppIcon,
-    DashboardPage,
     EnvironmentPage,
-    ToolboxPage,
-    DevicePage,
     NetworkPage,
     Model3DPage,
-    ReportsPage,
     LogsPage,
     SettingsPage,
     AboutPage

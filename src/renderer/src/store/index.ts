@@ -6,11 +6,8 @@ import {
   type AppSettings,
   type EnvironmentReport,
   type LogEntry,
-  type PageId,
-  type ReportRecord,
-  type SaveReportPayload
+  type PageId
 } from '@shared/types'
-import { fileTimestamp } from '../utils/format'
 
 interface EnvState {
   loading: boolean
@@ -28,15 +25,12 @@ export const store = reactive({
   booting: true,
   appInfo: null as AppInfo | null,
   settings: { ...DEFAULT_SETTINGS } as AppSettings,
-  activePage: 'dashboard' as PageId,
+  activePage: 'env' as PageId,
   env: { loading: false, data: null, error: null } as EnvState,
   devices: { loading: false, data: null, error: null } as DevicesState,
   logs: [] as LogEntry[],
   logsLoading: false,
-  logsError: null as string | null,
-  reports: [] as ReportRecord[],
-  reportsLoading: false,
-  reportsError: null as string | null
+  logsError: null as string | null
 })
 
 let envRequest: Promise<EnvironmentReport> | null = null
@@ -78,7 +72,6 @@ export async function loadInitialData(): Promise<void> {
   }
 
   void refreshLogs(120)
-  void refreshReports()
   if (store.settings.autoDiagnose) {
     void refreshEnvironment(true).catch(() => undefined)
   }
@@ -120,18 +113,6 @@ export async function refreshLogs(limit = 200): Promise<void> {
   }
 }
 
-export async function refreshReports(): Promise<void> {
-  store.reportsLoading = true
-  store.reportsError = null
-  try {
-    store.reports = await window.toolchain.listReports()
-  } catch (error) {
-    store.reportsError = toErrorMessage(error)
-  } finally {
-    store.reportsLoading = false
-  }
-}
-
 export async function refreshDevices(): Promise<AdbScanResult> {
   store.devices.loading = true
   store.devices.error = null
@@ -146,31 +127,6 @@ export async function refreshDevices(): Promise<AdbScanResult> {
   } finally {
     store.devices.loading = false
   }
-}
-
-export async function saveEnvironmentReport(
-  report: EnvironmentReport | null = store.env.data
-): Promise<ReportRecord> {
-  if (!report) throw new Error('请先完成环境诊断')
-  const payload: SaveReportPayload = {
-    name: `环境诊断报告 · ${fileTimestamp()}`,
-    kind: 'environment',
-    summary: `必装 ${report.requiredReady}/${report.requiredTotal} · 可选 ${report.optionalReady}/${report.optionalTotal} · 健康度 ${report.score}%`,
-    data: {
-      generatedBy: 'RoboParty 工具链助手',
-      version: store.appInfo?.version ?? '',
-      report
-    }
-  }
-  const record = await window.toolchain.saveReport(toPlain(payload))
-  await Promise.all([refreshReports(), refreshLogs(120)])
-  return record
-}
-
-export async function saveReportAndRefresh(payload: SaveReportPayload): Promise<ReportRecord> {
-  const record = await window.toolchain.saveReport(toPlain(payload))
-  await Promise.all([refreshReports(), refreshLogs(120)])
-  return record
 }
 
 export async function applySettings(settings: AppSettings): Promise<AppSettings> {
