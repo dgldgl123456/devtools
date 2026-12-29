@@ -19,6 +19,12 @@ import type {
 } from '../shared/types'
 import { connectAdb, disconnectAdb, scanAdbDevices } from './devices'
 import { probeEnvironment } from './environment'
+import {
+  importKnowledgeDocuments,
+  listKnowledgeDocuments,
+  readKnowledgeDocument,
+  removeKnowledgeDocument
+} from './knowledgeBase'
 import { appendLog, clearLogs, logsDirectory, logFilePath, readLogs } from './logger'
 import {
   handleModelProtocol,
@@ -118,6 +124,32 @@ function externalUrlIsSafe(url: string): boolean {
     return false
   }
 }
+
+const KNOWLEDGE_IMPORT_FILTERS: FileFilterOption[] = [
+  {
+    name: '协议文档',
+    extensions: [
+      'pdf',
+      'docx',
+      'doc',
+      'xlsx',
+      'xls',
+      'pptx',
+      'ppt',
+      'md',
+      'txt',
+      'csv',
+      'json',
+      'yaml',
+      'yml',
+      'xml',
+      'png',
+      'jpg',
+      'jpeg'
+    ]
+  },
+  { name: '所有文件', extensions: ['*'] }
+]
 
 function registerIpcHandlers(): void {
   ipcMain.handle('app:info', async (): Promise<AppInfo> => {
@@ -361,6 +393,49 @@ function registerIpcHandlers(): void {
   })
 
   ipcMain.handle('ssh:credentials-get', async () => readSshCredentials())
+
+  ipcMain.handle('kb:list', async () => listKnowledgeDocuments())
+
+  ipcMain.handle('kb:import', async (_event, category: unknown) => {
+    if (category !== 'motor' && category !== 'imu') throw new Error('知识库分类无效')
+    const owner = BrowserWindow.getFocusedWindow() ?? mainWindow
+    if (!owner) return { canceled: true, imported: [], skipped: [] }
+
+    const result = await dialog.showOpenDialog(owner, {
+      title: category === 'motor' ? '导入电机协议文档' : '导入 IMU 协议文档',
+      properties: ['openFile', 'multiSelections'],
+      filters: KNOWLEDGE_IMPORT_FILTERS
+    })
+    if (result.canceled || !result.filePaths.length) {
+      return { canceled: true, imported: [], skipped: [] }
+    }
+
+    const imported = await importKnowledgeDocuments(category, result.filePaths)
+    await appendLog({
+      level: imported.skipped.length ? 'warn' : 'success',
+      scope: 'kb',
+      message: `知识库导入完成：成功 ${imported.imported.length} 个，跳过 ${imported.skipped.length} 个`,
+      detail: [
+        ...imported.imported.map((document) => `${document.name}（${document.size} 字节）`),
+        ...imported.skipped.map((file) => `${file.name}：${file.reason}`)
+      ].join('；')
+    })
+    return imported
+  })
+
+  ipcMain.handle('kb:read', async (_event, id: unknown) => readKnowledgeDocument(id))
+
+  ipcMain.handle('kb:remove', async (_event, id: unknown) => {
+    const existing = (await listKnowledgeDocuments()).find((document) => document.id === id)
+    const documents = await removeKnowledgeDocument(id)
+    await appendLog({
+      level: 'info',
+      scope: 'kb',
+      message: '知识库文档已删除',
+      detail: existing ? existing.name : String(id)
+    })
+    return documents
+  })
 
   ipcMain.handle('model:create-session', async (_event, request: ModelSessionRequest) => {
     try {
