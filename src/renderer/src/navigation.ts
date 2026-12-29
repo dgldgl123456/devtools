@@ -42,6 +42,13 @@ export const navGroups: NavGroup[] = [
         caption: 'USB / SSH 连接与 3D 模型调试',
         icon: 'box',
         status: 'live'
+      },
+      {
+        id: 'kb',
+        label: '知识库',
+        caption: '电机协议与 IMU 协议文档',
+        icon: 'book',
+        status: 'live'
       }
     ]
   },

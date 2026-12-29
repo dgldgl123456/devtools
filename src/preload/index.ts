@@ -11,6 +11,10 @@ import type {
   BoardWiredConnectRequest,
   EnvironmentReport,
   FileFilterOption,
+  KnowledgeCategory,
+  KnowledgeDocument,
+  KnowledgeImportResult,
+  KnowledgePreview,
   LogEntry,
   ModelFilePayload,
   ModelSessionInfo,
@@ -74,6 +78,13 @@ const api: ToolchainApi = {
   fetchRobotModelViaSsh: (request: SshModelFetchRequest): Promise<RobotModelFetchResult> =>
     ipcRenderer.invoke('model:fetch-robot-ssh', request),
   getSshCredentials: (): Promise<SshCredentialState> => ipcRenderer.invoke('ssh:credentials-get'),
+  listKnowledgeDocuments: (): Promise<KnowledgeDocument[]> => ipcRenderer.invoke('kb:list'),
+  importKnowledgeDocuments: (category: KnowledgeCategory): Promise<KnowledgeImportResult> =>
+    ipcRenderer.invoke('kb:import', category),
+  readKnowledgeDocument: (id: string): Promise<KnowledgePreview> =>
+    ipcRenderer.invoke('kb:read', id),
+  removeKnowledgeDocument: (id: string): Promise<KnowledgeDocument[]> =>
+    ipcRenderer.invoke('kb:remove', id),
   readSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:read'),
   writeSettings: (settings: AppSettings): Promise<AppSettings> =>
     ipcRenderer.invoke('settings:write', settings),

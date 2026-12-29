@@ -8,6 +8,7 @@ export type PageId =
   | 'env'
   | 'network'
   | 'model3d'
+  | 'kb'
   | 'logs'
   | 'settings'
   | 'about'
@@ -272,10 +273,59 @@ export const PAGE_IDS: PageId[] = [
   'env',
   'network',
   'model3d',
+  'kb',
   'logs',
   'settings',
   'about'
 ]
+
+export type KnowledgeCategory = 'motor' | 'imu'
+
+export const KNOWLEDGE_CATEGORIES: KnowledgeCategory[] = ['motor', 'imu']
+
+/**
+ * How a stored document can be shown inside the app. `none` means the file is
+ * kept safely but has no in-app viewer.
+ */
+export type KnowledgePreviewKind = 'pdf' | 'image' | 'text' | 'docx' | 'none'
+
+export interface KnowledgeDocument {
+  id: string
+  category: KnowledgeCategory
+  /** Original file name, shown as the document title. */
+  name: string
+  /** Lower-case extension without the leading dot. */
+  extension: string
+  size: number
+  addedAt: string
+  previewKind: KnowledgePreviewKind
+}
+
+export interface KnowledgeSkippedFile {
+  name: string
+  reason: string
+}
+
+export interface KnowledgeImportResult {
+  canceled: boolean
+  imported: KnowledgeDocument[]
+  skipped: KnowledgeSkippedFile[]
+}
+
+export interface KnowledgePreview {
+  id: string
+  kind: KnowledgePreviewKind
+  /** Plain text for `text` and `docx` previews. */
+  text: string | null
+  /** Base64 file content for `pdf` and `image` previews. */
+  base64: string | null
+  /** MIME type that goes with `base64`. */
+  mimeType: string | null
+  /** True when a text preview was cut at the size limit. */
+  truncated: boolean
+  /** Extra note for the viewer, e.g. why no content is shown. */
+  note: string | null
+}
 
 export interface VersionInfo {
   electron: string
@@ -393,6 +443,10 @@ export interface ToolchainApi {
   fetchRobotModel(serial?: string): Promise<RobotModelFetchResult>
   fetchRobotModelViaSsh(request: SshModelFetchRequest): Promise<RobotModelFetchResult>
   getSshCredentials(): Promise<SshCredentialState>
+  listKnowledgeDocuments(): Promise<KnowledgeDocument[]>
+  importKnowledgeDocuments(category: KnowledgeCategory): Promise<KnowledgeImportResult>
+  readKnowledgeDocument(id: string): Promise<KnowledgePreview>
+  removeKnowledgeDocument(id: string): Promise<KnowledgeDocument[]>
   readSettings(): Promise<AppSettings>
   writeSettings(settings: AppSettings): Promise<AppSettings>
   listLogs(limit?: number): Promise<LogEntry[]>
