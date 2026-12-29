@@ -18,62 +18,29 @@ export const navGroups: NavGroup[] = [
     label: '工作区',
     items: [
       {
-        id: 'dashboard',
-        label: '工作台',
-        caption: '总览与快速开始',
-        icon: 'dashboard',
-        status: 'live'
-      },
-      {
         id: 'env',
         label: '环境诊断',
         caption: '检查本机工具链',
         icon: 'env',
         status: 'live'
-      },
-      {
-        id: 'toolbox',
-        label: '工具箱',
-        caption: '能力入口与模块目录',
-        icon: 'toolbox',
-        status: 'live'
       }
     ]
   },
   {
-    label: '设备与固件',
+    label: '功能',
     items: [
-      {
-        id: 'devices',
-        label: '设备连接',
-        caption: 'ADB / 串口 / CAN FD',
-        icon: 'plug',
-        status: 'live'
-      },
       {
         id: 'network',
         label: '一键配网',
         caption: 'USB ADB / 串口配置网络',
         icon: 'wifi',
         status: 'live'
-      }
-    ]
-  },
-  {
-    label: '资源',
-    items: [
-      {
-        id: 'model3d',
-        label: '3D 模型',
-        caption: 'URDF 渲染与关节调节',
-        icon: 'box',
-        status: 'live'
       },
       {
-        id: 'reports',
-        label: '报告中心',
-        caption: '归档与预览',
-        icon: 'file',
+        id: 'model3d',
+        label: '真机调试',
+        caption: 'USB / SSH 连接与 3D 模型调试',
+        icon: 'box',
         status: 'live'
       }
     ]

@@ -9,13 +9,6 @@
         <el-button :disabled="!envData" @click="copySummary">
           复制摘要
         </el-button>
-        <el-button
-          :disabled="!envData"
-          :loading="saving"
-          @click="handleSaveReport"
-        >
-          保存报告
-        </el-button>
         <el-button type="primary" :loading="envLoading" @click="runDiagnosis(true)">
           重新检测
         </el-button>
@@ -200,16 +193,8 @@
           <div>
             <p class="rp-section-label">CONCLUSION</p>
             <h3 class="rp-card__title">诊断结论</h3>
-            <p class="rp-card__subtitle">按当前检测结果整理，可直接随报告归档。</p>
+            <p class="rp-card__subtitle">按当前检测结果整理。</p>
           </div>
-          <el-button
-            type="primary"
-            size="small"
-            :loading="saving"
-            @click="handleSaveReport"
-          >
-            保存诊断报告
-          </el-button>
         </div>
         <div class="rp-card__body conclusion-body">
           <div v-for="check in checks" :key="check.label" class="check-row">
@@ -272,13 +257,7 @@ import { defineComponent } from 'vue'
 import type { ToolInfo, ToolStatus } from '@shared/types'
 import AppIcon from '../components/AppIcon.vue'
 import PageHeader from '../components/PageHeader.vue'
-import {
-  refreshEnvironment,
-  refreshReports,
-  saveEnvironmentReport,
-  store,
-  toErrorMessage
-} from '../store'
+import { refreshEnvironment, store, toErrorMessage } from '../store'
 import { formatDateTime } from '../utils/format'
 
 interface ToolGroup {
@@ -315,11 +294,6 @@ const TOOL_ICONS: Record<string, string> = {
 export default defineComponent({
   name: 'EnvironmentPage',
   components: { PageHeader, AppIcon },
-  data() {
-    return {
-      saving: false
-    }
-  },
   computed: {
     envData() {
       return store.env.data
@@ -361,7 +335,7 @@ export default defineComponent({
       if (this.envData) {
         return this.envNeedsAttention
           ? '缺失的必装工具会阻断对应的设备连接或调试能力。请按下方建议安装后重新检测。'
-          : '必装工具全部可用。现在可以连接 ADB 设备，或在工具箱中查看其他能力入口。'
+          : '必装工具全部可用。现在可以连接 ADB 设备。'
       }
       if (this.envLoading) return '正在读取 PATH、命令版本、处理器与内存信息，请稍候。'
       if (this.envError) return this.envError
@@ -519,19 +493,6 @@ export default defineComponent({
         await window.toolchain.openExternal(url)
       } catch (error) {
         this.$message.error(toErrorMessage(error))
-      }
-    },
-    async handleSaveReport(): Promise<void> {
-      if (!this.envData || this.saving) return
-      this.saving = true
-      try {
-        const record = await saveEnvironmentReport(this.envData)
-        await refreshReports()
-        this.$message.success(`报告已保存：${record.name}`)
-      } catch (error) {
-        this.$message.error(toErrorMessage(error))
-      } finally {
-        this.saving = false
       }
     },
     statusTone(status: ToolStatus): string {

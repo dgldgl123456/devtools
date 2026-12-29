@@ -12,10 +12,10 @@ import type {
   FileFilterOption,
   ModelSessionRequest,
   PickedFile,
-  SaveReportPayload,
   SerialConnectRequest,
   SerialWifiConnectRequest,
-  SerialWiredConnectRequest
+  SerialWiredConnectRequest,
+  SshModelFetchRequest
 } from '../shared/types'
 import { connectAdb, disconnectAdb, scanAdbDevices } from './devices'
 import { probeEnvironment } from './environment'
@@ -26,6 +26,7 @@ import {
   readModelFile,
   registerModelSession
 } from './models'
+import { fetchRobotModel, fetchRobotModelViaSsh } from './robotModel'
 import {
   connectBoardWifi,
   connectBoardWired,
@@ -38,20 +39,13 @@ import {
   scanSerialWifi
 } from './network'
 import {
-  deleteReport,
-  ensureReportPath,
-  listReports,
-  readReport,
-  reportsDirectory,
-  saveReport
-} from './reports'
-import {
   closeAllSerialSessions,
   closeSerialSession,
   listSerialPorts,
   setSerialBackendForTesting
 } from './serial'
 import { readSettings, settingsFilePath, writeSettings } from './settings'
+import { readSshCredentials, saveSshCredentials } from './sshCredentials'
 import {
   forgetWirelessAddress,
   listWirelessAddresses,
@@ -143,7 +137,6 @@ function registerIpcHandlers(): void {
       paths: {
         userData: app.getPath('userData'),
         logs: logsDirectory(),
-        reports: reportsDirectory(),
         settings: settingsFilePath(),
         workspace: settings.workspacePath
       },
@@ -200,14 +193,6 @@ function registerIpcHandlers(): void {
         message: `ADB 扫描完成：发现 ${result.devices.length} 台设备`,
         detail: result.devices.map((device) => `${device.serial} (${device.state})`).join('、')
       })
-      for (const device of result.devices) {
-        if (device.state !== 'device' || device.transport !== '网络') continue
-        try {
-          await saveWirelessAddress(device.serial, result.checkedAt)
-        } catch {
-          // 记录无线地址失败不应影响设备扫描结果
-        }
-      }
     }
     return result
   })
@@ -220,13 +205,6 @@ function registerIpcHandlers(): void {
       message: result.ok ? 'ADB 网络连接成功' : 'ADB 网络连接失败',
       detail: result.message
     })
-    if (result.ok) {
-      try {
-        await saveWirelessAddress(address, result.checkedAt)
-      } catch {
-        // 连接已成功，记录失败不影响本次连接结果
-      }
-    }
     return result
   })
 
@@ -343,6 +321,47 @@ function registerIpcHandlers(): void {
     return readModelFile(filePath)
   })
 
+  ipcMain.handle('model:fetch-robot', async (_event, serial?: string) => {
+    try {
+      return await fetchRobotModel(typeof serial === 'string' ? serial : undefined)
+    } catch (error) {
+      await appendLog({
+        level: 'warn',
+        scope: 'model3d',
+        message: '从机器人读取模型失败',
+        detail: String(error)
+      })
+      throw error
+    }
+  })
+
+  ipcMain.handle('model:fetch-robot-ssh', async (_event, request: SshModelFetchRequest) => {
+    try {
+      const result = await fetchRobotModelViaSsh(request)
+      await saveSshCredentials({
+        username: String(request?.username ?? ''),
+        password: String(request?.password ?? ''),
+        rememberPassword: !!request?.rememberPassword
+      })
+      try {
+        await saveWirelessAddress(request.address)
+      } catch {
+        // 记录 IP 历史失败不应影响已经成功的模型读取
+      }
+      return result
+    } catch (error) {
+      await appendLog({
+        level: 'warn',
+        scope: 'ssh',
+        message: '通过 SSH 读取机器人模型失败',
+        detail: String(error)
+      })
+      throw error
+    }
+  })
+
+  ipcMain.handle('ssh:credentials-get', async () => readSshCredentials())
+
   ipcMain.handle('model:create-session', async (_event, request: ModelSessionRequest) => {
     try {
       const session = await registerModelSession(request)
@@ -350,7 +369,7 @@ function registerIpcHandlers(): void {
       await appendLog({
         level: session.assets.some((asset) => !asset.url) ? 'warn' : 'success',
         scope: 'model3d',
-        message: `3D 模型资源已注册：${resolved}/${session.assets.length} 个可读取资源`,
+        message: `真机调试模型资源已注册：${resolved}/${session.assets.length} 个可读取资源`,
         detail: session.warnings.length
           ? session.warnings.slice(0, 6).join('；')
           : 'URDF 与本地资源已交由渲染端加载'
@@ -360,7 +379,7 @@ function registerIpcHandlers(): void {
       await appendLog({
         level: 'error',
         scope: 'model3d',
-        message: '3D 模型资源注册失败',
+        message: '真机调试模型资源注册失败',
         detail: String(error)
       })
       throw error
@@ -386,46 +405,6 @@ function registerIpcHandlers(): void {
       level: 'info',
       scope: 'logs',
       message: '操作日志已清空'
-    })
-  })
-
-  ipcMain.handle('reports:list', async () => {
-    return listReports()
-  })
-
-  ipcMain.handle('reports:read', async (_event, filePath: string) => {
-    return readReport(filePath)
-  })
-
-  ipcMain.handle('reports:save', async (_event, payload: SaveReportPayload) => {
-    const record = await saveReport(payload)
-    await appendLog({
-      level: 'success',
-      scope: 'reports',
-      message: `报告已归档：${record.name}`,
-      detail: record.filePath
-    })
-    return record
-  })
-
-  ipcMain.handle('reports:open', async (_event, filePath: string) => {
-    const target = ensureReportPath(filePath)
-    const error = await shell.openPath(target)
-    if (error) throw new Error(error)
-  })
-
-  ipcMain.handle('reports:reveal', async (_event, filePath: string) => {
-    const target = ensureReportPath(filePath)
-    shell.showItemInFolder(target)
-  })
-
-  ipcMain.handle('reports:delete', async (_event, filePath: string) => {
-    const target = ensureReportPath(filePath)
-    await deleteReport(target)
-    await appendLog({
-      level: 'info',
-      scope: 'reports',
-      message: `报告已删除：${basename(target)}`
     })
   })
 

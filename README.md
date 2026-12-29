@@ -4,9 +4,9 @@
 
 > 最初的工作要求提到 Element UI。Element UI 只支持 Vue 2，因此在切换到 Vue 3 后，组件库改用了它的 Vue 3 继任者 **Element Plus**。界面语义、组件用法和视觉风格保持同一套工具链工作台思路。
 
-![工作台](docs/screenshots/dashboard.png)
+![环境诊断](docs/screenshots/environment.png)
 
-更多界面截图见 [docs/screenshots](docs/screenshots)：环境诊断、设备连接、一键配网、工具箱、固件烧录、3D 模型、报告中心、操作日志、设置与关于。
+更多界面截图见 [docs/screenshots](docs/screenshots)：环境诊断、设备连接、一键配网、固件烧录、3D 模型、报告中心、操作日志、设置与关于。
 
 ## 功能
 
@@ -14,10 +14,8 @@
 
 | 模块 | 状态 | 当前能力 |
 | --- | --- | --- |
-| 工作台 | 可用 | 核心工具健康度、推荐流程、最近活动、快捷入口、归档报告数量 |
 | 环境诊断 | 可用 | 真实检测 Node.js、npm、Git、ADB、Python、.NET SDK、pnpm、VS Code 的 PATH、版本与可用状态；读取系统信息；保存诊断报告 |
-| 工具箱 | 可用 | 搜索、分类筛选、能力状态总览；规划中工具打开规划说明弹窗 |
-| 设备连接 | 部分接入 | 真实 ADB 设备扫描、网络地址连接与断开；串口与 CAN FD 为界面占位 |
+| 无线调试 | 已接入 | 3D 模型页顶部：真实 `adb connect` 与 `adb disconnect`，并记住 IP 与首次记录时间 |
 | 板卡连接 | 可用 | 保存板卡无线 IP 与端口（写入本机设置），一键执行网络 ADB 连接 / 断开并显示当前连接；其余板卡能力留空 |
 | 一键配网 | 可用 | 通过 USB ADB 或调试串口调用板端 NetworkManager；扫描并连接 Wi-Fi、配置有线 DHCP、回读 IPv4；要求板端 root 或免密 sudo |
 | 固件烧录 | 部分接入 | 目标选择、文件选择、SHA-256 校验、计划生成与归档；真实烧录执行器未接入 |
@@ -28,9 +26,7 @@
 | 串口终端 | 界面占位 | 串口参数、终端布局、连接前检查与规划能力，不执行真实串口 I/O |
 | CAN 监视 | 界面占位 | 对齐 Studio 的 ZLG 参数、遥测表和零力矩安全说明，不连接硬件 |
 | 板卡检测 | 界面占位 | 对齐 Studio 的板卡检查项与接入前提，单项按钮保持禁用 |
-| 3D 模型 | 可用 | 本地加载 URDF，支持 STL / DAE / OBJ 网格与基础几何体；视角切换、关节滑条、复制姿态、关节轴/坐标系/线框/地面显示；支持相对路径、package:// 与 file:// |
-
-工具箱里另有 4 个规划中能力（软件包升级、网络诊断、批量任务、插件市场），点击后展示规划说明。
+| 3D 模型 | 可用 | 连接机器人后自动通过 ADB 从 `/opt/roboparty/share` 读取 URDF 与 STL/DAE/OBJ 网格（优先 `rpo_description`）；支持视角切换、关节滑条、复制姿态、关节轴/坐标系/线框/地面显示 |
 
 ### 板卡连接
 
@@ -69,8 +65,9 @@
 ### 3D 模型
 
 - 使用 **three.js 0.187.0 + urdf-loader 0.13.1**，与 Studio 的 3D 模块保持一致的技术路线。
-- 通过原生的“打开 URDF…”选择本机 `.urdf` / `.xml` 文件，也可直接加载内置示例机械臂（不需要任何外部网格文件）。
-- 网格和贴图由主进程的 `rp-model://` 会话协议从本机读取。每次打开模型都会生成随机的会话地址，并且只允许读取当前 URDF 所在资源树；页面不会访问网络。
+- 无需手动选择 URDF / STL 文件。3D 页顶部带有无线调试卡片；当 USB ADB 或无线 ADB 机器人已连接时，主进程会自动在板端 `/opt/roboparty/share` 下查找 `.urdf`（优先 `rpo_description`），再用 `adb pull` 把所属 ROS 包（含 `meshes/`）复制到本机用户数据目录的 `robot-model/<serial>/` 缓存后交给渲染端加载。若 URDF 引用了其他 `package://` 包，也会一并从 `/opt/roboparty/share/<包名>` 拉取。
+- 设备检测是事件驱动的：进入/返回 3D 页时扫描一次 ADB，无线调试点“连接”成功后刷新设备并自动读取，窗口重新获得焦点时再检查一次；页头“从机器人读取”和“重新加载”可手动重新拉取。不会在后台定时轮询 ADB。
+- 网格和贴图由主进程的 `rp-model://` 会话协议从本机缓存读取。每次加载都会生成随机的会话地址，并且只允许读取当前 URDF 所在资源树；页面不会访问网络。另保留内置示例机械臂，方便没有连接机器人时预览关节交互。
 - 支持 `STL`、`Collada (DAE)`、`OBJ` 网格以及 URDF 的 `box` / `cylinder` / `sphere` 基础几何体；网格引用支持相对路径、`file://` 和 `package://`。
 - 交互：左键旋转、右键平移、滚轮缩放；适配视角、正视、侧视、俯视、轴测；地面、关节轴、连杆坐标系和线框显示开关。
 - 关节：滑条、数值输入、角度/弧度切换、筛选、全部归零、复制姿态（弧度/米 JSON）。关节值只作用于画面中的模型，不会向任何设备发送。
@@ -149,6 +146,8 @@ src/
     network.ts         USB ADB 配网、NetworkManager 检测、Wi-Fi 扫描与连接
     serial.ts          调试串口枚举、波特率轮询、登录与会话命令执行
     models.ts          URDF 读取、资源解析、rp-model:// 会话协议
+    robotModel.ts      从已连接机器人查找并 adb pull URDF 与网格包
+    wirelessAddresses.ts 已记住的无线 IP 与首次记录时间
     reports.ts         报告目录、筛选、读取、保存、删除
     settings.ts        设置校验与持久化
     logger.ts          JSONL 操作日志
@@ -224,7 +223,7 @@ npm run test:ui
 
 - 串口终端、CAN FD、板卡检测和固件烧录执行器是界面占位；调试串口目前只作为一键配网的控制通道，不是通用终端。
 - 没有接入 Studio 的真实操作执行器、更新网关或板端 `robopi-tui`。
-- 3D 页只读取本地 URDF 与资源，不访问远程模型或网络贴图；位于其他磁盘的网格不会被映射。DAE 内部引用的相对贴图需要位于当前模型资源目录树内。
+- 3D 页的模型在上板端已安装 `roboparty-description`（默认位于 `/opt/roboparty/share/rpo_description`）且 ADB 已授权、状态为 `device` 时才能自动读取；拉取后的文件缓存在本机 `robot-model/<serial>/`，不访问远程模型或网络贴图。DAE 内部引用的相对贴图需要位于当前模型资源目录树内。
 - 3D 页的关节、相机和姿态都只在渲染端，不会同步给设备或 Studio。
 - ADB 扫描依赖本机 `adb`；没有安装 Android Platform Tools 的机器会提示环境缺失。
 - 一键配网依赖板端 NetworkManager（`nmcli`）。USB ADB 通道已在真实 RDK X5 上验证设备识别、状态读取与 Wi-Fi 扫描；有线/Wi-Fi 的实际下发以及串口通道仍只在模拟环境验证，未在真实硬件上执行。

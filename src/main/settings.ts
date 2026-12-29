@@ -33,7 +33,7 @@ function normalizeTransport(value: unknown): TransportId {
 }
 
 function normalizeStartupPage(value: unknown): PageId {
-  return PAGE_IDS.includes(value as PageId) ? (value as PageId) : 'dashboard'
+  return PAGE_IDS.includes(value as PageId) ? (value as PageId) : 'env'
 }
 
 const IPV4 =

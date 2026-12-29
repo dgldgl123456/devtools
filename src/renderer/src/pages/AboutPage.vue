@@ -28,7 +28,7 @@
         </div>
         <h2>把工具链收进一个<br />桌面工作台。</h2>
         <p>
-          一个面向机器人开发流程的本地桌面助手：从环境诊断、设备连接，到固件烧录计划、报告归档与操作日志，
+          一个面向机器人开发流程的本地桌面助手：从环境诊断、一键配网到真机调试，
           把分散在终端里的步骤组织成可追溯的界面。
         </p>
         <div class="about-hero__chips">
@@ -98,7 +98,7 @@
           <div>
             <p class="rp-section-label">LOCAL DATA</p>
             <h3 class="rp-card__title">本机数据</h3>
-            <p class="rp-card__subtitle">报告、日志与设置都位于当前用户的应用数据目录。</p>
+            <p class="rp-card__subtitle">日志、设置等数据都位于当前用户的应用数据目录。</p>
           </div>
         </div>
         <div class="rp-card__body paths-card__body">
@@ -194,13 +194,12 @@ export default defineComponent({
       ],
       liveFeatures: [
         '环境诊断：Node.js、npm、Git、ADB、Python、.NET、pnpm、VS Code',
-        'ADB 设备扫描、无线地址连接与断开',
+        'USB ADB 真机检测与模型读取',
         'USB ADB / 调试串口一键配网：有线 DHCP 与 Wi-Fi 扫描、连接、状态回读',
-        '报告归档、预览、定位与删除',
+        '无线 SSH 读取机器人模型：用户名 + 密码，密码可由系统安全存储加密保存',
+        '真机调试：自动读取 /opt/roboparty/share 下的 URDF 与 STL / DAE / OBJ 网格，支持关节调节与姿态复制',
         '操作日志查看、筛选与清空',
-        '设置持久化与本机目录打开',
-        '固件文件选择与 SHA-256 校验',
-        '本地 URDF 渲染（STL / DAE / OBJ + 基础几何体）、关节调节与姿态复制'
+        '设置持久化与本机目录打开'
       ]
     }
   },
@@ -220,12 +219,11 @@ export default defineComponent({
         { label: '平台', value: `${info.platform} · ${info.arch}` }
       ]
     },
-    dataPaths(): { userData: string; logs: string; reports: string; settings: string } {
+    dataPaths(): { userData: string; logs: string; settings: string } {
       const paths = store.appInfo?.paths
       return {
         userData: paths?.userData || '',
         logs: paths?.logs || '',
-        reports: paths?.reports || '',
         settings: paths?.settings || ''
       }
     },
@@ -233,7 +231,6 @@ export default defineComponent({
       return [
         { label: '应用数据目录', path: this.dataPaths.userData },
         { label: '日志目录', path: this.dataPaths.logs },
-        { label: '报告目录', path: this.dataPaths.reports },
         { label: '设置文件', path: this.dataPaths.settings }
       ]
     }

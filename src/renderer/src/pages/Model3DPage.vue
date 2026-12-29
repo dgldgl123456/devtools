@@ -1,19 +1,21 @@
 <template>
   <div class="page-view model-page">
     <PageHeader
-      eyebrow="MODEL"
-      title="3D 模型"
-      description="在本机加载并预览 URDF 机器人：支持 STL / DAE / OBJ 网格与基础几何体，可旋转缩放、调整关节、显示坐标轴与线框。"
+      eyebrow="DEVICE DEBUG"
+      title="真机调试"
+      description="连接真机后自动读取 URDF 与 STL 网格并预览：USB 通过 ADB 自动检测，无线通过 SSH 用户名和密码加密读取。"
     >
       <template #actions>
-        <el-button :disabled="loading" :loading="choosing" @click="chooseModelFile">
-          打开 URDF…
+        <el-button :loading="detecting" :disabled="busy" @click="detectRobot">
+          检测 USB 机器人
         </el-button>
         <el-button type="primary" :disabled="!canReload" @click="reloadModel">
           重新加载
         </el-button>
       </template>
     </PageHeader>
+
+    <RobotConnectCard :busy="busy" :fetch-model="fetchModelViaSsh" />
 
     <div v-if="loadError && hasModel" class="rp-notice rp-notice--danger model-page__error">
       <AppIcon class="rp-notice__icon" name="alert" :size="17" />
@@ -27,13 +29,16 @@
       <div class="model-file-card__main">
         <span class="model-file-card__icon"><AppIcon name="box" :size="22" /></span>
         <div class="model-file-card__copy">
-          <p class="rp-section-label">URDF MODEL</p>
+          <p class="rp-section-label">ROBOT MODEL</p>
           <div class="model-file-card__title">
-            <h2>{{ hasModel ? modelName : '尚未加载模型' }}</h2>
+            <h2>{{ hasModel ? modelName : '等待连接机器人' }}</h2>
             <span v-if="modelKind" class="rp-pill">{{ modelKind }}</span>
           </div>
           <p class="model-file-card__path" :title="modelLocation">
-            {{ modelLocation || '打开本机 .urdf 文件，或加载内置示例机械臂' }}
+            {{
+              modelLocation ||
+              'USB 连接后自动读取，或在上方填写 IP / 用户名 / 密码通过 SSH 读取 /opt/roboparty/share'
+            }}
           </p>
           <div
             class="model-file-card__status"
@@ -77,7 +82,7 @@
     <div class="model-layout">
       <section class="viewer-card">
         <div ref="viewerHost" class="viewer-host">
-          <canvas ref="viewerCanvas" class="viewer-canvas" aria-label="3D 模型视图"></canvas>
+          <canvas ref="viewerCanvas" class="viewer-canvas" aria-label="真机调试 3D 模型视图"></canvas>
 
           <div v-if="hasModel && !loading" class="viewer-toolbar" role="toolbar" aria-label="3D 视图工具">
             <button class="viewer-tool" type="button" title="把整个模型放进视野" @click="fitView">
@@ -112,7 +117,7 @@
           <div v-if="loading" class="viewer-overlay viewer-overlay--loading">
             <span class="viewer-spinner"></span>
             <strong>{{ loadingMessage || '正在加载模型…' }}</strong>
-            <small>本地读取，不会访问网络或向设备发送数据</small>
+            <small>从机器人 /opt/roboparty/share 只读拉取 URDF 与网格，不会修改板端文件</small>
           </div>
 
           <div v-else-if="!hasModel" class="viewer-overlay">
@@ -120,29 +125,29 @@
               <span class="viewer-empty__icon viewer-empty__icon--error">
                 <AppIcon name="alert" :size="28" />
               </span>
-              <h3>模型加载失败</h3>
+              <h3>模型读取失败</h3>
               <p>{{ loadError }}</p>
               <div class="viewer-empty__actions">
-                <button class="viewer-action viewer-action--primary" type="button" @click="chooseModelFile">
-                  重新选择 URDF…
+                <button class="viewer-action viewer-action--primary" type="button" @click="detectRobot">
+                  检测 USB 机器人
                 </button>
                 <button class="viewer-action" type="button" @click="loadSample">加载示例机械臂</button>
               </div>
             </template>
             <template v-else>
               <span class="viewer-empty__icon"><AppIcon name="box" :size="30" /></span>
-              <h3>打开一个 URDF 模型</h3>
+              <h3>等待连接机器人</h3>
               <p>
-                支持相对路径、<code>package://</code> 与 <code>file://</code> 引用的本地网格；
-                也可以先加载内置示例机械臂体验。
+                USB 连接机器人后会自动读取板端 <code>/opt/roboparty/share</code> 下的 URDF 与 STL 网格；
+                也可以在上方“无线连接（SSH）”中填写 IP、用户名和密码无线读取。无需手动选择文件。
               </p>
               <div class="viewer-empty__actions">
-                <button class="viewer-action viewer-action--primary" type="button" @click="chooseModelFile">
-                  打开 URDF…
+                <button class="viewer-action viewer-action--primary" type="button" @click="detectRobot">
+                  检测 USB 机器人
                 </button>
                 <button class="viewer-action" type="button" @click="loadSample">加载示例机械臂</button>
               </div>
-              <div class="viewer-empty__formats">STL · DAE · OBJ · URDF PRIMITIVES</div>
+              <div class="viewer-empty__formats">USB ADB · WIRELESS SSH · /opt/roboparty/share</div>
             </template>
           </div>
 
@@ -192,7 +197,7 @@
             </div>
           </div>
 
-          <p class="joint-note">仅调整画面中的模型，不会向机器人发送任何数据。</p>
+          <p class="joint-note">关节调节仅作用于画面中的模型，不会向机器人发送控制指令。</p>
 
           <div v-if="!hasModel" class="joint-empty">
             <AppIcon name="sliders" :size="25" />
@@ -278,11 +283,17 @@
 
 <script lang="ts">
 import { defineComponent, markRaw } from 'vue'
-import type { ModelSessionInfo } from '@shared/types'
+import type {
+  AdbDevice,
+  ModelSessionInfo,
+  RobotModelFetchResult,
+  SshModelFetchRequest
+} from '@shared/types'
 import sampleUrdf from '../assets/sample-arm.urdf?raw'
 import AppIcon from '../components/AppIcon.vue'
 import PageHeader from '../components/PageHeader.vue'
-import { toErrorMessage } from '../store'
+import RobotConnectCard from '../components/RobotConnectCard.vue'
+import { refreshDevices, store, toErrorMessage } from '../store'
 import {
   ModelViewer,
   type ModelJointInfo,
@@ -293,8 +304,15 @@ import {
   type ModelViewName
 } from '../three/ModelViewer'
 
-type SourceKind = 'file' | 'sample'
+type SourceKind = 'file' | 'sample' | 'robot' | 'ssh'
 type Unit = 'deg' | 'rad'
+
+interface ModelLoadOptions {
+  kind: string
+  source: SourceKind
+  location: string
+  extraWarnings?: string[]
+}
 
 interface ViewDefinition {
   id: ModelViewName
@@ -393,13 +411,16 @@ function mergeWarnings(base: string[], failedAssets: string[]): string[] {
 
 export default defineComponent({
   name: 'Model3DPage',
-  components: { PageHeader, AppIcon },
+  components: { PageHeader, AppIcon, RobotConnectCard },
   data() {
     return {
       loading: false,
-      choosing: false,
+      detecting: false,
       loadingMessage: '',
       loadError: '',
+      autoFetchSerial: '',
+      sshRequest: null as SshModelFetchRequest | null,
+      pageActive: false,
       stats: null as ModelLoadStats | null,
       joints: [] as ModelJointInfo[],
       warnings: [] as string[],
@@ -429,11 +450,17 @@ export default defineComponent({
     }
   },
   computed: {
+    scanResult() {
+      return store.devices.data
+    },
+    readyDevices(): AdbDevice[] {
+      return (this.scanResult?.devices ?? []).filter((device) => device.state === 'device')
+    },
     hasModel(): boolean {
       return !!this.stats
     },
     busy(): boolean {
-      return this.loading || this.choosing
+      return this.loading || this.detecting
     },
     canReload(): boolean {
       return !!this.modelSource && !this.busy
@@ -455,7 +482,10 @@ export default defineComponent({
           this.stats.triangleCount
         )} 个三角面`
       }
-      return '打开本机 URDF 或加载内置示例开始预览'
+      if (!this.scanResult) return '正在检测 USB ADB 机器人…'
+      if (!this.scanResult.available) return '未找到 ADB（USB 自动读取不可用，仍可使用上方 SSH）'
+      if (!this.readyDevices.length) return '等待连接：USB ADB 自动读取，或在上方通过 SSH 读取'
+      return '已发现 USB 机器人，正在准备读取模型…'
     },
     selectionText(): string {
       if (!this.selectedLinkName) return ''
@@ -464,22 +494,40 @@ export default defineComponent({
         : `连杆 ${this.selectedLinkName} · 根连杆或无可动关节`
     }
   },
+  watch: {
+    readyDevices(devices: AdbDevice[]): void {
+      if (this.pageActive) this.onReadyDevicesChanged(devices)
+    }
+  },
   mounted() {
+    this.pageActive = true
+    window.addEventListener('focus', this.handleWindowFocus)
     try {
       this.ensureViewer()
     } catch (error) {
       this.loadError = `无法初始化 3D 视图：${toErrorMessage(error)}`
     }
+    this.onReadyDevicesChanged(this.readyDevices)
+    this.refreshConnectedDevices()
   },
   activated() {
-    if (!this.viewer) return
-    this.viewer.setActive(true)
-    this.$nextTick(() => this.viewer?.refreshViewport())
+    this.pageActive = true
+    window.addEventListener('focus', this.handleWindowFocus)
+    if (this.viewer) {
+      this.viewer.setActive(true)
+      this.$nextTick(() => this.viewer?.refreshViewport())
+    }
+    this.onReadyDevicesChanged(this.readyDevices)
+    this.refreshConnectedDevices()
   },
   deactivated() {
+    this.pageActive = false
+    window.removeEventListener('focus', this.handleWindowFocus)
     this.viewer?.setActive(false)
   },
   beforeUnmount() {
+    this.pageActive = false
+    window.removeEventListener('focus', this.handleWindowFocus)
     this.viewer?.dispose()
     this.viewer = null
   },
@@ -505,27 +553,107 @@ export default defineComponent({
       }
       return viewer
     },
-    async chooseModelFile(): Promise<void> {
+    handleWindowFocus(): void {
+      if (this.pageActive) this.refreshConnectedDevices()
+    },
+    refreshConnectedDevices(): void {
+      // 仅在进入页面、返回窗口或手动操作时检查 ADB，不做后台定时轮询。
+      if (store.devices.loading) return
+      void refreshDevices().catch(() => undefined)
+    },
+    pickRobot(devices: AdbDevice[]): AdbDevice | null {
+      return devices.find((device) => device.transport === 'USB') ?? devices[0] ?? null
+    },
+    onReadyDevicesChanged(devices: AdbDevice[]): void {
+      const target = this.pickRobot(devices)
+      if (!target) {
+        this.autoFetchSerial = ''
+        return
+      }
       if (this.busy) return
-      this.choosing = true
+      if (this.autoFetchSerial === target.serial) return
+      this.autoFetchSerial = target.serial
+      void this.loadFromRobot(target.serial)
+    },
+    async detectRobot(): Promise<void> {
+      if (this.busy || this.detecting) return
+      this.detecting = true
       try {
-        const picked = await window.toolchain.pickFile([
-          { name: 'URDF 模型', extensions: ['urdf', 'xml'] }
-        ])
-        if (!picked) return
-        if (!['urdf', 'xml'].includes(picked.extension)) {
-          this.loadError = '请选择 .urdf 或 .xml 文件'
+        const scan = await refreshDevices()
+        if (!scan.available) {
+          this.$message.warning('未找到 ADB，请先完成环境诊断')
           return
         }
-        await this.loadFromPath(picked.path)
+        if (scan.error) {
+          this.$message.warning(scan.error)
+          return
+        }
+        const ready = scan.devices.filter((device) => device.state === 'device')
+        const target = this.pickRobot(ready)
+        if (!target) {
+          this.autoFetchSerial = ''
+          this.$message.info('未发现已连接的 USB ADB 机器人；无线请在上方通过 SSH 连接')
+          return
+        }
+        await this.loadFromRobot(target.serial)
+      } catch (error) {
+        this.$message.error(toErrorMessage(error))
+      } finally {
+        this.detecting = false
+      }
+    },
+    async fetchModelViaSsh(request: SshModelFetchRequest): Promise<void> {
+      if (this.loading) throw new Error('模型正在加载中，请稍候')
+      this.loading = true
+      this.loadError = ''
+      this.loadingMessage = '正在通过 SSH 连接机器人并读取模型…'
+      try {
+        const result = await window.toolchain.fetchRobotModelViaSsh(request)
+        this.loadingMessage = `已通过 SSH 读取 ${result.fileCount} 个文件，正在解析 URDF…`
+        // loadFromPath 会接管 loading 状态。
+        this.loading = false
+        const ok = await this.loadFromPath(result.urdfPath, {
+          kind: 'SSH 模型',
+          source: 'ssh',
+          location: `${result.serial} · ${result.remoteUrdf}`,
+          extraWarnings: result.warnings
+        })
+        if (!ok) throw new Error(this.loadError || 'SSH 模型解析失败')
+        this.sshRequest = { ...request }
+      } catch (error) {
+        this.loadError = toErrorMessage(error)
+        throw error
+      } finally {
+        this.loading = false
+        this.loadingMessage = ''
+      }
+    },
+    async loadFromRobot(serial?: string): Promise<void> {
+      if (this.loading) return
+      this.loading = true
+      this.loadError = ''
+      this.loadingMessage = '正在从 USB ADB 机器人读取 URDF 与 STL 网格…'
+      if (serial) this.autoFetchSerial = serial
+      try {
+        const result = await window.toolchain.fetchRobotModel(serial)
+        this.autoFetchSerial = result.serial
+        this.loadingMessage = `已从 USB 机器人 ${result.serial} 读取 ${result.fileCount} 个文件，正在解析 URDF…`
+        // loadFromPath 会自己管理 loading/loadingMessage，这里先交还控制权。
+        this.loading = false
+        await this.loadFromPath(result.urdfPath, {
+          kind: '机器人模型',
+          source: 'robot',
+          location: `${result.serial} · ${result.remoteUrdf}`,
+          extraWarnings: result.warnings
+        })
       } catch (error) {
         this.loadError = toErrorMessage(error)
       } finally {
-        this.choosing = false
+        this.loading = false
+        this.loadingMessage = ''
       }
     },
-    async loadFromPath(path: string): Promise<void> {
-      if (this.loading) return
+    async loadFromPath(path: string, options?: ModelLoadOptions): Promise<boolean> {
       this.loadError = ''
       this.loading = true
       this.loadingMessage = `正在读取 ${path.split(/[\\/]/).pop() || 'URDF'}…`
@@ -536,7 +664,7 @@ export default defineComponent({
         let sessionWarnings: string[] = []
 
         if (parsed.assetFilenames.length) {
-          this.loadingMessage = `正在准备 ${parsed.assetFilenames.length} 个本地资源…`
+          this.loadingMessage = `正在准备 ${parsed.assetFilenames.length} 个模型资源…`
           const session = await window.toolchain.createModelSession({
             urdfPath: payload.path,
             assetFilenames: parsed.assetFilenames
@@ -548,18 +676,23 @@ export default defineComponent({
         this.loadingMessage = '正在加载模型与网格…'
         const viewer = this.ensureViewer()
         const result = await viewer.loadModel(parsed.document, parsed.robotName)
-        if (!result) return
+        if (!result) return false
         this.commitLoadedModel(
           result,
           parsed.robotName,
-          'URDF 文件',
-          'file',
+          options?.kind ?? 'URDF 文件',
+          options?.source ?? 'file',
           payload.path,
-          payload.path,
-          mergeWarnings(sessionWarnings, result.failedAssets)
+          options?.location ?? payload.path,
+          mergeWarnings(
+            [...(options?.extraWarnings ?? []), ...sessionWarnings],
+            result.failedAssets
+          )
         )
+        return true
       } catch (error) {
         this.loadError = toErrorMessage(error)
+        return false
       } finally {
         this.loading = false
         this.loadingMessage = ''
@@ -595,8 +728,24 @@ export default defineComponent({
     },
     async reloadModel(): Promise<void> {
       if (!this.modelSource || this.busy) return
-      if (this.modelSource === 'sample') await this.loadSample()
-      else if (this.currentFilePath) await this.loadFromPath(this.currentFilePath)
+      if (this.modelSource === 'sample') {
+        await this.loadSample()
+        return
+      }
+      if (this.modelSource === 'ssh' && this.sshRequest) {
+        try {
+          await this.fetchModelViaSsh(this.sshRequest)
+        } catch (error) {
+          this.$message.error(toErrorMessage(error))
+        }
+        return
+      }
+      const serial = this.autoFetchSerial || this.pickRobot(this.readyDevices)?.serial
+      if (!serial) {
+        await this.detectRobot()
+        return
+      }
+      await this.loadFromRobot(serial)
     },
     commitLoadedModel(
       result: ModelLoadResult,

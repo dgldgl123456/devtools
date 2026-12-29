@@ -42,7 +42,7 @@
             <div class="setting-row">
               <div class="setting-row__copy">
                 <strong>工作区目录</strong>
-                <span>仪表盘和快捷入口会在这里打开当前工作区。</span>
+                <span>选定当前工作区目录，保存后记录到本机设置。</span>
               </div>
               <div class="setting-row__control path-control">
                 <el-input
@@ -126,7 +126,7 @@
             <div class="setting-row setting-row--last">
               <div class="setting-row__copy">
                 <strong>日志保留天数</strong>
-                <span>按日志创建时间过滤；不会删除磁盘上的报告文件。</span>
+                <span>按日志创建时间过滤；超过保留天数的日志不再显示在操作日志页中。</span>
               </div>
               <div class="setting-row__control control--select">
                 <el-select v-model="form.logRetentionDays">
@@ -216,7 +216,7 @@
         <div class="rp-notice rp-notice--info side-notice">
           <AppIcon class="rp-notice__icon" name="shield" :size="16" />
           <span>
-            设置、报告和日志均写入 <code>%APPDATA%</code> 下的应用数据目录。卸载应用时不会自动删除这些文件。
+            设置和日志均写入 <code>%APPDATA%</code> 下的应用数据目录。卸载应用时不会自动删除这些文件。
           </span>
         </div>
       </aside>
@@ -258,14 +258,13 @@ export default defineComponent({
       return transportLabel(this.form.defaultTransport)
     },
     startupName(): string {
-      return pageLabels[this.form.startupPage] || '工作台'
+      return pageLabels[this.form.startupPage] || '环境诊断'
     },
     dataLocations(): Array<{ label: string; path: string }> {
       const paths = store.appInfo?.paths
       return [
         { label: '应用数据目录', path: paths?.userData || '' },
         { label: '日志目录', path: paths?.logs || '' },
-        { label: '报告目录', path: paths?.reports || '' },
         { label: '设置文件', path: paths?.settings || '' }
       ]
     }

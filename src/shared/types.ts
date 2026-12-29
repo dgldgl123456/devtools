@@ -5,13 +5,9 @@
  */
 
 export type PageId =
-  | 'dashboard'
   | 'env'
-  | 'toolbox'
-  | 'devices'
   | 'network'
   | 'model3d'
-  | 'reports'
   | 'logs'
   | 'settings'
   | 'about'
@@ -252,37 +248,6 @@ export interface LogEntry {
   detail?: string
 }
 
-export type ReportKind = 'environment' | 'firmware-plan'
-
-export interface ReportRecord {
-  id: string
-  name: string
-  kind: ReportKind
-  summary: string
-  createdAt: string
-  size: number
-  fileName: string
-  filePath: string
-}
-
-export interface SaveReportPayload {
-  name: string
-  kind: ReportKind
-  summary?: string
-  data: unknown
-}
-
-export interface ReportDocument {
-  format: 'roboparty-toolchain-report'
-  formatVersion: 1
-  id: string
-  name: string
-  kind: ReportKind
-  summary: string
-  createdAt: string
-  data: unknown
-}
-
 export interface AppSettings {
   workspacePath: string
   defaultTransport: TransportId
@@ -297,20 +262,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
   workspacePath: '',
   defaultTransport: 'adb',
   autoDiagnose: true,
-  startupPage: 'dashboard',
+  startupPage: 'env',
   logRetentionDays: 14,
   boardWirelessIp: '',
   boardAdbPort: 5555
 }
 
 export const PAGE_IDS: PageId[] = [
-  'dashboard',
   'env',
-  'toolbox',
-  'devices',
   'network',
   'model3d',
-  'reports',
   'logs',
   'settings',
   'about'
@@ -326,7 +287,6 @@ export interface VersionInfo {
 export interface AppPaths {
   userData: string
   logs: string
-  reports: string
   settings: string
   workspace: string
 }
@@ -367,6 +327,41 @@ export interface ModelSessionInfo {
   warnings: string[]
 }
 
+export interface RobotModelFetchResult {
+  /** How the model files were read from the robot. */
+  transport: 'adb' | 'ssh'
+  /** ADB serial, or `username@host:port` for SSH. */
+  serial: string
+  /** URDF path on the robot, e.g. /opt/roboparty/share/rpo_description/urdf/rpo.urdf */
+  remoteUrdf: string
+  /** Local cache directory containing the pulled ROS package(s). */
+  localRoot: string
+  /** Local URDF path ready for readModelFile / createModelSession. */
+  urdfPath: string
+  /** Number of files copied from the robot into localRoot. */
+  fileCount: number
+  /** Total URDF candidates found below /opt/roboparty/share. */
+  candidates: number
+  warnings: string[]
+}
+
+export interface SshModelFetchRequest {
+  /** SSH endpoint: "host" (port 22 by default) or "host:port". */
+  address: string
+  username: string
+  password: string
+  /** When true the password is encrypted with Electron safeStorage on success. */
+  rememberPassword: boolean
+}
+
+export interface SshCredentialState {
+  username: string
+  /** Empty when no password is remembered or safeStorage is unavailable. */
+  password: string
+  rememberPassword: boolean
+  encryptionAvailable: boolean
+}
+
 /**
  * The complete surface exposed on `window.toolchain` by the preload script.
  */
@@ -395,16 +390,13 @@ export interface ToolchainApi {
   hashFile(filePath: string): Promise<string>
   readModelFile(filePath: string): Promise<ModelFilePayload>
   createModelSession(request: ModelSessionRequest): Promise<ModelSessionInfo>
+  fetchRobotModel(serial?: string): Promise<RobotModelFetchResult>
+  fetchRobotModelViaSsh(request: SshModelFetchRequest): Promise<RobotModelFetchResult>
+  getSshCredentials(): Promise<SshCredentialState>
   readSettings(): Promise<AppSettings>
   writeSettings(settings: AppSettings): Promise<AppSettings>
   listLogs(limit?: number): Promise<LogEntry[]>
   clearLogs(): Promise<void>
-  listReports(): Promise<ReportRecord[]>
-  readReport(filePath: string): Promise<ReportDocument>
-  saveReport(payload: SaveReportPayload): Promise<ReportRecord>
-  openReport(filePath: string): Promise<void>
-  revealReport(filePath: string): Promise<void>
-  deleteReport(filePath: string): Promise<void>
   openExternal(url: string): Promise<void>
   openPath(target: string): Promise<string>
   copyText(text: string): Promise<void>

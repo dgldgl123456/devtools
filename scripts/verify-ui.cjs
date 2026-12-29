@@ -161,7 +161,7 @@ async function main() {
         label,
         { timeout: 15000 }
       )
-      await page.waitForTimeout(label === '设备连接' || label === '环境诊断' ? 3500 : 500)
+      await page.waitForTimeout(label === '环境诊断' ? 3500 : 500)
     }
 
     const reports = () => page.evaluate(() => window.toolchain.listReports())
@@ -214,22 +214,10 @@ async function main() {
     await page.waitForSelector('.log-row', { timeout: 10000 })
     check((await page.locator('.log-row').count()) > 0, '操作日志显示本机 IPC 记录')
 
-    await go('设备连接')
-    await page.waitForFunction(
-      () => {
-        const card = document.querySelector('.adb-card')
-        return card && /ADB 命令可用|未检测到 ADB|ADB 扫描失败/.test(card.textContent || '')
-      },
-      undefined,
-      { timeout: 30000 }
-    )
-    const adbText = await page.locator('.adb-card').innerText()
-    check(adbText.includes('ADB 命令可用'), 'ADB 扫描通过真实 adb 命令完成')
-    await page.locator('.page-head__actions .el-button', { hasText: '扫描设备' }).click()
-    await page.waitForTimeout(2200)
-    check((await page.locator('.adb-card').count()) === 1, '设备扫描后页面保持可用')
-
+    await go('3D 模型')
+    check((await page.locator('.wireless-card').count()) === 1, '3D 模型页顶部显示无线调试卡片')
     await go('工具箱')
+
     await page.locator('.tool-card', { hasText: '软件包升级' }).click()
     await page.waitForSelector('.el-dialog', { state: 'visible', timeout: 10000 })
     check((await page.locator('.el-dialog').innerText()).includes('功能规划'), '规划中工具打开规划对话框')
