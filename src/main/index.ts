@@ -655,7 +655,8 @@ if (!hasSingleInstanceLock) {
   })
 
   app.whenReady().then(async () => {
-    app.setAppUserModelId('com.roboparty.toolchain')
+    // 开发版用单独的 AppUserModelID：与已安装版共用时，Windows 会沿用已安装版快捷方式的图标和分组。
+    app.setAppUserModelId(isDev ? 'com.roboparty.toolchain.dev' : 'com.roboparty.toolchain')
     Menu.setApplicationMenu(null)
     protocol.handle(MODEL_SCHEME, handleModelProtocol)
     await mkdir(logsDirectory(), { recursive: true }).catch(() => undefined)
