@@ -6,11 +6,13 @@
       description="连接真机后自动读取 URDF 与 STL 网格并预览：USB 通过 ADB 自动检测，无线通过 SSH 用户名和密码加密读取。"
     >
       <template #actions>
-        <el-button :loading="detecting" :disabled="busy" @click="detectRobot">
-          检测 USB 机器人
-        </el-button>
-        <el-button type="primary" :disabled="!canReload" @click="reloadModel">
-          重新加载
+        <el-button
+          :type="following ? 'primary' : 'default'"
+          :loading="poseStarting"
+          :disabled="busy"
+          @click="toggleFollow"
+        >
+          {{ following ? '停止跟随' : '实时跟随姿态' }}
         </el-button>
       </template>
     </PageHeader>
@@ -65,6 +67,31 @@
         <div>
           <span>三角面</span>
           <strong>{{ formatNumber(stats.triangleCount) }}</strong>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="following || pose" class="rp-card pose-card">
+      <div class="rp-card__head">
+        <div>
+          <p class="rp-section-label">POSE</p>
+          <h3 class="rp-card__title">当前位姿</h3>
+          <p class="rp-card__subtitle">{{ poseNote }}</p>
+        </div>
+        <span class="rp-pill">{{ following ? '实时跟随中' : '已停止' }}</span>
+      </div>
+      <div class="rp-card__body pose-card__body">
+        <div class="pose-item">
+          <span>横滚</span>
+          <strong>{{ attitudeText('roll') }}</strong>
+        </div>
+        <div class="pose-item">
+          <span>俯仰</span>
+          <strong>{{ attitudeText('pitch') }}</strong>
+        </div>
+        <div class="pose-item">
+          <span>航向</span>
+          <strong>{{ attitudeText('yaw') }}</strong>
         </div>
       </div>
     </section>
@@ -286,7 +313,9 @@ import { defineComponent, markRaw } from 'vue'
 import type {
   AdbDevice,
   ModelSessionInfo,
+  RobotJointState,
   RobotModelFetchResult,
+  RobotPoseSnapshot,
   SshModelFetchRequest
 } from '@shared/types'
 import sampleUrdf from '../assets/sample-arm.urdf?raw'
@@ -420,6 +449,12 @@ export default defineComponent({
       loadError: '',
       autoFetchSerial: '',
       sshRequest: null as SshModelFetchRequest | null,
+      following: false,
+      poseStarting: false,
+      pose: null as RobotPoseSnapshot | null,
+      poseNote: '',
+      poseTimer: 0,
+      posePolling: false,
       pageActive: false,
       stats: null as ModelLoadStats | null,
       joints: [] as ModelJointInfo[],
@@ -461,9 +496,6 @@ export default defineComponent({
     },
     busy(): boolean {
       return this.loading || this.detecting
-    },
-    canReload(): boolean {
-      return !!this.modelSource && !this.busy
     },
     movableCount(): number {
       return this.stats?.movableJointCount ?? 0
@@ -524,10 +556,12 @@ export default defineComponent({
     this.pageActive = false
     window.removeEventListener('focus', this.handleWindowFocus)
     this.viewer?.setActive(false)
+    void this.stopFollow()
   },
   beforeUnmount() {
     this.pageActive = false
     window.removeEventListener('focus', this.handleWindowFocus)
+    void this.stopFollow()
     this.viewer?.dispose()
     this.viewer = null
   },
@@ -544,7 +578,7 @@ export default defineComponent({
           if (selection?.jointName) this.scrollJointIntoView(selection.jointName)
         },
         onContextLost: () => {
-          this.loadError = '显卡渲染上下文丢失，请点击“重新加载”恢复模型。'
+          this.loadError = '显卡渲染上下文丢失，请重新进入本页恢复模型。'
         }
       })
       this.viewer = markRaw(viewer)
@@ -565,15 +599,9 @@ export default defineComponent({
       return devices.find((device) => device.transport === 'USB') ?? devices[0] ?? null
     },
     onReadyDevicesChanged(devices: AdbDevice[]): void {
-      const target = this.pickRobot(devices)
-      if (!target) {
-        this.autoFetchSerial = ''
-        return
-      }
-      if (this.busy) return
-      if (this.autoFetchSerial === target.serial) return
-      this.autoFetchSerial = target.serial
-      void this.loadFromRobot(target.serial)
+      // 设备列表只用来判断有没有可读的机器人。进入页面、窗口重新获得焦点都不会自动读取模型，
+      // 读取只由“检测 USB 机器人”按钮或上方的 SSH 连接触发。
+      if (!this.pickRobot(devices)) this.autoFetchSerial = ''
     },
     async detectRobot(): Promise<void> {
       if (this.busy || this.detecting) return
@@ -632,7 +660,7 @@ export default defineComponent({
       if (this.loading) return
       this.loading = true
       this.loadError = ''
-      this.loadingMessage = '正在从 USB ADB 机器人读取 URDF 与 STL 网格…'
+      this.loadingMessage = '正在从 ADB 机器人读取 URDF 与 STL 网格…'
       if (serial) this.autoFetchSerial = serial
       try {
         const result = await window.toolchain.fetchRobotModel(serial)
@@ -726,27 +754,6 @@ export default defineComponent({
         this.loadingMessage = ''
       }
     },
-    async reloadModel(): Promise<void> {
-      if (!this.modelSource || this.busy) return
-      if (this.modelSource === 'sample') {
-        await this.loadSample()
-        return
-      }
-      if (this.modelSource === 'ssh' && this.sshRequest) {
-        try {
-          await this.fetchModelViaSsh(this.sshRequest)
-        } catch (error) {
-          this.$message.error(toErrorMessage(error))
-        }
-        return
-      }
-      const serial = this.autoFetchSerial || this.pickRobot(this.readyDevices)?.serial
-      if (!serial) {
-        await this.detectRobot()
-        return
-      }
-      await this.loadFromRobot(serial)
-    },
     commitLoadedModel(
       result: ModelLoadResult,
       fallbackName: string,
@@ -816,6 +823,97 @@ export default defineComponent({
       } catch (error) {
         this.$message.error(toErrorMessage(error))
       }
+    },
+    async toggleFollow(): Promise<void> {
+      if (this.following) {
+        await this.stopFollow()
+        return
+      }
+      if (this.busy || this.poseStarting) return
+      const request = this.sshRequest
+      if (!request) {
+        this.$message.warning('请先在上方通过 SSH 连接机器人')
+        return
+      }
+      this.poseStarting = true
+      try {
+        await window.toolchain.startPoseStream(request)
+        this.following = true
+        this.pose = null
+        this.poseNote = '正在等待机器人的关节角…'
+        this.poseTimer = window.setInterval(() => void this.pollPose(), 50)
+        void this.pollPose()
+      } catch (error) {
+        this.$message.error(toErrorMessage(error))
+      } finally {
+        this.poseStarting = false
+      }
+    },
+    async pollPose(): Promise<void> {
+      if (this.posePolling) return
+      this.posePolling = true
+      try {
+        const snapshot = await window.toolchain.readRobotPose()
+        if (!snapshot.running) {
+          this.clearPoseTimer()
+          this.following = false
+          this.$message.warning('姿态跟随已断开')
+          return
+        }
+        this.pose = snapshot
+        const applied = snapshot.joints.length ? this.applyJointStates(snapshot.joints) : 0
+        this.poseNote = this.describePose(snapshot, applied)
+      } catch (error) {
+        this.clearPoseTimer()
+        this.following = false
+        this.$message.error(toErrorMessage(error))
+      } finally {
+        this.posePolling = false
+      }
+    },
+    async stopFollow(): Promise<void> {
+      this.clearPoseTimer()
+      if (!this.following) return
+      this.following = false
+      try {
+        await window.toolchain.stopPoseStream()
+      } catch (error) {
+        this.$message.error(toErrorMessage(error))
+      }
+    },
+    clearPoseTimer(): void {
+      if (!this.poseTimer) return
+      window.clearInterval(this.poseTimer)
+      this.poseTimer = 0
+    },
+    applyJointStates(states: RobotJointState[]): number {
+      const viewer = this.viewer
+      if (!viewer) return 0
+      const positions = new Map(states.map((state) => [state.name, state.position]))
+      let applied = 0
+      for (const joint of this.joints) {
+        if (!joint.movable || !joint.supported) continue
+        const value = positions.get(joint.name)
+        if (value === undefined || !Number.isFinite(value)) continue
+        viewer.setJointValue(joint.name, value)
+        applied += 1
+      }
+      this.syncJointValues()
+      return applied
+    },
+    describePose(pose: RobotPoseSnapshot, applied: number): string {
+      const parts: string[] = []
+      if (pose.jointError) parts.push(pose.jointError)
+      else if (pose.joints.length) parts.push(`读取 ${pose.joints.length} 个关节，套用到模型 ${applied} 个`)
+      else parts.push('正在等待机器人的关节角…')
+      if (pose.attitude) parts.push('机体姿态来自 IMU')
+      else if (pose.imuError) parts.push(`IMU 未读取：${pose.imuError}`)
+      else parts.push('正在等待 IMU 数据…')
+      return parts.join('；')
+    },
+    attitudeText(axis: 'roll' | 'pitch' | 'yaw'): string {
+      const attitude = this.pose?.attitude
+      return attitude ? `${attitude[axis].toFixed(1)}°` : '—'
     },
     onRangeInput(joint: ModelJointInfo, event: Event): void {
       if (!joint.movable || !this.viewer) return
@@ -1649,6 +1747,33 @@ export default defineComponent({
     gap: 15px;
     padding-left: 18px;
   }
+}
+
+.pose-card {
+  margin-top: 16px;
+}
+
+.pose-card__body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+}
+
+.pose-item {
+  display: grid;
+  gap: 4px;
+}
+
+.pose-item span {
+  color: var(--rp-muted);
+  font-size: 12px;
+}
+
+.pose-item strong {
+  color: var(--rp-ink);
+  font-family: var(--rp-font-mono);
+  font-size: 20px;
+  font-weight: 700;
 }
 
 @media (max-width: 1100px) {
