@@ -8,6 +8,7 @@ export type PageId =
   | 'env'
   | 'network'
   | 'model3d'
+  | 'imu'
   | 'kb'
   | 'logs'
   | 'settings'
@@ -273,6 +274,7 @@ export const PAGE_IDS: PageId[] = [
   'env',
   'network',
   'model3d',
+  'imu',
   'kb',
   'logs',
   'settings',
@@ -412,6 +414,155 @@ export interface SshCredentialState {
   encryptionAvailable: boolean
 }
 
+export type ImuInterfaceType = 'serial' | 'can' | 'canfd'
+
+export interface ImuConfigInfo {
+  /** Robot config file the IMU settings were read from. */
+  configPath: string
+  /** IMU model as named in the robot config, e.g. `FSS`. */
+  imuType: string
+  /** Transport the IMU is wired to on the robot. */
+  interfaceType: ImuInterfaceType
+  /** Serial device path or SocketCAN interface name on the robot. */
+  interfaceName: string
+  /** Serial baud rate; 0 on CAN / CAN FD. */
+  baudrate: number
+  /** CAN node ID. */
+  imuId: number
+  /** IMU-to-body mounting rotation from the robot config; empty when not configured. */
+  extrinsicR: number[]
+  /** Arbitration bit rate read from the CAN interface; 0 for serial. */
+  bitrate: number
+  /** Data bit rate read from the CAN FD interface; 0 when not CAN FD. */
+  dataBitrate: number
+}
+
+export interface ImuRobotInfo {
+  /** `username@host:port` of the connected robot. */
+  serial: string
+  /** Whether the board-side `imu_py` module can be imported. */
+  imuPy: boolean
+  /** Installed roboparty-imu package version, empty when unknown. */
+  packageVersion: string
+}
+
+export interface ImuSample {
+  /** Quaternion as w, x, y, z. */
+  quat: [number, number, number, number]
+  /** Angular velocity in rad/s. */
+  angVel: [number, number, number]
+  /** Linear acceleration in m/s². */
+  linAcc: [number, number, number]
+}
+
+export interface RobotJointState {
+  name: string
+  /** Joint position in radians. */
+  position: number
+  velocity: number
+  effort: number
+}
+
+export interface RobotAttitude {
+  /** Roll, pitch, yaw in degrees, in the robot body frame (x forward, y left, z up). */
+  roll: number
+  pitch: number
+  yaw: number
+}
+
+export interface RobotPoseSnapshot {
+  /** False once the stream is stopped or the connection is gone. */
+  running: boolean
+  joints: RobotJointState[]
+  /** Body attitude from the IMU; null while no IMU data arrived. */
+  attitude: RobotAttitude | null
+  /** Why the joint angles are missing. */
+  jointError: string | null
+  /** Why the IMU part is missing. */
+  imuError: string | null
+}
+
+export interface ImuDebugSnapshot {
+  /** False once the SSH connection is gone. */
+  connected: boolean
+  /** False once the robot-side reader has stopped. */
+  running: boolean
+  /** Latest sample in the robot body frame that is still updating; null while no frame arrives. */
+  sample: ImuSample | null
+  /** Connection details while connected. */
+  robot: ImuRobotInfo | null
+  /** IMU settings last used for reading. */
+  config: ImuConfigInfo | null
+  /** Lines the robot-side driver printed to stderr while reading, newest last. */
+  warnings: string[]
+}
+
+export interface ImuFrameCount {
+  /** CAN identifier without the flag bits. */
+  id: number
+  extended: boolean
+  len: number
+  count: number
+}
+
+/** Facts read from the robot during a diagnosis; nothing here is inferred. */
+export interface ImuDiagnosisFacts {
+  interfaceType: ImuInterfaceType
+  interfaceName: string
+  /** Length of the passive listen window in seconds. */
+  window: number
+  // Serial
+  deviceFound?: boolean
+  isCharDevice?: boolean
+  readable?: boolean
+  writable?: boolean
+  holders?: string[]
+  // CAN / CAN FD
+  allInterfaces?: string[]
+  interfaceFound?: boolean
+  operstate?: string
+  state?: string
+  fd?: boolean
+  bitrate?: number
+  dbitrate?: number
+  rxPacketsBefore?: number
+  rxPacketsAfter?: number
+  rxErrors?: number
+  rxDropped?: number
+  busErrors?: number
+  restarted?: number
+  frames?: ImuFrameCount[]
+  errorFrames?: number
+  errorClasses?: string[]
+  listenError?: string | null
+  others?: Array<{
+    name: string
+    operstate: string
+    rxPacketsBefore: number
+    rxPacketsAfter: number
+    frames: ImuFrameCount[]
+    errorFrames: number
+    listenError?: string | null
+  }>
+}
+
+export interface ImuFinding {
+  level: 'error' | 'warning' | 'info'
+  title: string
+  /** Facts from the robot that this conclusion rests on. */
+  evidence: string[]
+  suggestion?: string
+}
+
+export interface ImuDiagnosis {
+  /** Epoch milliseconds when the diagnosis ran. */
+  checkedAt: number
+  findings: ImuFinding[]
+  /** Warnings the robot-side driver printed while reading. */
+  driverWarnings: string[]
+  facts: ImuDiagnosisFacts
+}
+
 /**
  * The complete surface exposed on `window.toolchain` by the preload script.
  */
@@ -443,6 +594,16 @@ export interface ToolchainApi {
   fetchRobotModel(serial?: string): Promise<RobotModelFetchResult>
   fetchRobotModelViaSsh(request: SshModelFetchRequest): Promise<RobotModelFetchResult>
   getSshCredentials(): Promise<SshCredentialState>
+  connectImuRobot(request: SshModelFetchRequest): Promise<ImuRobotInfo>
+  fetchImuConfig(): Promise<ImuConfigInfo>
+  startImuDebug(config: ImuConfigInfo): Promise<void>
+  readImuSample(): Promise<ImuDebugSnapshot>
+  runImuDiagnostics(): Promise<ImuDiagnosis>
+  stopImuDebug(): Promise<void>
+  disconnectImuRobot(): Promise<void>
+  startPoseStream(request: SshModelFetchRequest): Promise<void>
+  readRobotPose(): Promise<RobotPoseSnapshot>
+  stopPoseStream(): Promise<void>
   listKnowledgeDocuments(): Promise<KnowledgeDocument[]>
   importKnowledgeDocuments(category: KnowledgeCategory): Promise<KnowledgeImportResult>
   readKnowledgeDocument(id: string): Promise<KnowledgePreview>

@@ -91,6 +91,7 @@ import logo from './assets/roboparty.png'
 import { navGroups } from './navigation'
 import AboutPage from './pages/AboutPage.vue'
 import EnvironmentPage from './pages/EnvironmentPage.vue'
+import ImuDebugPage from './pages/ImuDebugPage.vue'
 import KnowledgeBasePage from './pages/KnowledgeBasePage.vue'
 import LogsPage from './pages/LogsPage.vue'
 import Model3DPage from './pages/Model3DPage.vue'
@@ -102,6 +103,7 @@ const PAGE_COMPONENTS: Record<PageId, string> = {
   env: 'EnvironmentPage',
   network: 'NetworkPage',
   model3d: 'Model3DPage',
+  imu: 'ImuDebugPage',
   kb: 'KnowledgeBasePage',
   logs: 'LogsPage',
   settings: 'SettingsPage',
@@ -115,6 +117,7 @@ export default defineComponent({
     EnvironmentPage,
     NetworkPage,
     Model3DPage,
+    ImuDebugPage,
     KnowledgeBasePage,
     LogsPage,
     SettingsPage,

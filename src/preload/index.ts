@@ -11,6 +11,10 @@ import type {
   BoardWiredConnectRequest,
   EnvironmentReport,
   FileFilterOption,
+  ImuConfigInfo,
+  ImuDebugSnapshot,
+  ImuDiagnosis,
+  ImuRobotInfo,
   KnowledgeCategory,
   KnowledgeDocument,
   KnowledgeImportResult,
@@ -20,6 +24,7 @@ import type {
   ModelSessionInfo,
   ModelSessionRequest,
   PickedFile,
+  RobotPoseSnapshot,
   RobotModelFetchResult,
   SerialConnectRequest,
   SerialWiredConnectRequest,
@@ -78,6 +83,19 @@ const api: ToolchainApi = {
   fetchRobotModelViaSsh: (request: SshModelFetchRequest): Promise<RobotModelFetchResult> =>
     ipcRenderer.invoke('model:fetch-robot-ssh', request),
   getSshCredentials: (): Promise<SshCredentialState> => ipcRenderer.invoke('ssh:credentials-get'),
+  connectImuRobot: (request: SshModelFetchRequest): Promise<ImuRobotInfo> =>
+    ipcRenderer.invoke('imu:connect', request),
+  fetchImuConfig: (): Promise<ImuConfigInfo> => ipcRenderer.invoke('imu:config'),
+  startImuDebug: (config: ImuConfigInfo): Promise<void> =>
+    ipcRenderer.invoke('imu:start', config),
+  readImuSample: (): Promise<ImuDebugSnapshot> => ipcRenderer.invoke('imu:read'),
+  runImuDiagnostics: (): Promise<ImuDiagnosis> => ipcRenderer.invoke('imu:diagnose'),
+  stopImuDebug: (): Promise<void> => ipcRenderer.invoke('imu:stop'),
+  disconnectImuRobot: (): Promise<void> => ipcRenderer.invoke('imu:disconnect'),
+  startPoseStream: (request: SshModelFetchRequest): Promise<void> =>
+    ipcRenderer.invoke('pose:start', request),
+  readRobotPose: (): Promise<RobotPoseSnapshot> => ipcRenderer.invoke('pose:read'),
+  stopPoseStream: (): Promise<void> => ipcRenderer.invoke('pose:stop'),
   listKnowledgeDocuments: (): Promise<KnowledgeDocument[]> => ipcRenderer.invoke('kb:list'),
   importKnowledgeDocuments: (category: KnowledgeCategory): Promise<KnowledgeImportResult> =>
     ipcRenderer.invoke('kb:import', category),

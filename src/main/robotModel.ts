@@ -261,7 +261,7 @@ function mapSshConnectError(
   return new Error(`SSH 连接 ${host}:${port} 失败：${text}`)
 }
 
-function openSshConnection(
+export function openSshConnection(
   host: string,
   port: number,
   username: string,

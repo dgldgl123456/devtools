@@ -5,13 +5,13 @@
         <p class="rp-section-label">WIRELESS SSH</p>
         <h3 class="rp-card__title">无线连接（SSH）</h3>
         <p class="rp-card__subtitle">
-          输入已联网机器人的 IP（默认端口 <code>22</code>）、用户名和密码，通过加密 SSH 读取模型。
+          输入已联网机器人的 IP（默认端口 <code>22</code>）、用户名和密码，通过加密 SSH {{ purpose }}。
           密码只在勾选“记住密码”且本机系统安全存储可用时加密保存。
         </p>
       </div>
       <span class="rp-pill rp-pill--info">
         <span class="rp-dot" :class="{ 'rp-dot--pulse': connecting }"></span>
-        {{ connecting ? 'SSH 读取中' : 'SSH 加密传输' }}
+        {{ connecting ? 'SSH 连接中' : connected ? 'SSH 已连接' : 'SSH 加密传输' }}
       </span>
     </div>
 
@@ -115,6 +115,22 @@
           @keyup.enter="connectSsh"
         />
         <el-button
+          v-if="twoStep"
+          :type="connected ? undefined : 'primary'"
+          class="ssh-submit"
+          :loading="connecting || disconnecting"
+          :disabled="connected ? busy : !canSubmit"
+          @click="connected ? disconnectSsh() : connectSsh()"
+        >
+          <AppIcon
+            v-if="!connecting && !disconnecting"
+            :name="connected ? 'close' : 'link'"
+            :size="14"
+          />
+          {{ connected ? '断开' : '连接' }}
+        </el-button>
+        <el-button
+          v-else
           type="primary"
           class="ssh-submit"
           :loading="connecting"
@@ -138,8 +154,10 @@
         </span>
       </div>
 
+      <slot name="fields"></slot>
+
       <div class="ssh-tips">
-        <span><AppIcon name="info" :size="13" /> 仅执行只读的 find / tar 读取模型，不修改机器人文件。</span>
+        <span><AppIcon name="info" :size="13" /> {{ tip }}</span>
         <span class="ssh-tips__note">
           不需要先 adb connect；同一 IP 再次使用只更新“最近使用”，首次记录时间不会被覆盖。
         </span>
@@ -172,8 +190,30 @@ export default defineComponent({
     busy: { type: Boolean, default: false },
     fetchModel: {
       type: Function as PropType<(request: SshModelFetchRequest) => Promise<void>>,
-      required: true
-    }
+      required: false
+    },
+    /** What the card does over SSH; lets other pages reuse it with their own wording. */
+    purpose: { type: String, default: '读取模型' },
+    /** What the robot-side read does, shown as the first tip. */
+    tip: {
+      type: String,
+      default: '仅执行只读的 find / tar 读取模型，不修改机器人文件。'
+    },
+    /**
+     * Two-step mode: the button only connects and shows “断开” afterwards; the
+     * page owns the connection state and drives its own actions through the
+     * `fields` slot. Without it the button runs `fetchModel` in one step.
+     */
+    connect: {
+      type: Function as PropType<(request: SshModelFetchRequest) => Promise<void>>,
+      required: false
+    },
+    disconnect: {
+      type: Function as PropType<() => Promise<void>>,
+      required: false
+    },
+    /** Two-step mode: whether the page currently holds the connection. */
+    connected: { type: Boolean, default: false }
   },
   data() {
     return {
@@ -184,12 +224,16 @@ export default defineComponent({
       rememberPassword: true,
       encryptionAvailable: true,
       connecting: false,
+      disconnecting: false,
       savingAddress: false
     }
   },
   computed: {
+    twoStep(): boolean {
+      return !!this.connect
+    },
     formDisabled(): boolean {
-      return this.connecting || this.busy
+      return this.connecting || this.busy || this.connected
     },
     canSubmit(): boolean {
       return (
@@ -240,7 +284,8 @@ export default defineComponent({
     displayAddress(value: string): string {
       const target = normalizeSshAddress(value)
       if (!target) return value
-      return target.endsWith(`:${DEFAULT_SSH_PORT}`) ? target.slice(0, -(DEFAULT_SSH_PORT.length + 1)) : target
+      const suffix = `:${DEFAULT_SSH_PORT}`
+      return target.endsWith(suffix) ? target.slice(0, -suffix.length) : target
     },
     querySavedAddresses(query: string, callback: (items: AddressSuggestion[]) => void): void {
       const keyword = String(query ?? '')
@@ -313,7 +358,9 @@ export default defineComponent({
       }
     },
     async connectSsh(): Promise<void> {
-      if (this.connecting || this.busy) return
+      if (this.connecting || this.busy || this.connected) return
+      const action = this.connect ?? this.fetchModel
+      if (!action) return
       const target = normalizeSshAddress(this.address)
       if (!target) {
         this.$message.warning('请输入机器人 IP，例如 192.168.1.20（默认端口 22）')
@@ -337,15 +384,30 @@ export default defineComponent({
           password: this.password,
           rememberPassword: this.rememberPassword && this.encryptionAvailable
         }
-        await this.fetchModel(request)
+        await action(request)
         this.address = target
         await this.loadSavedAddresses()
         if (!request.rememberPassword) this.password = ''
-        this.$message.success(`已通过 SSH 连接 ${username}@${target} 并读取模型`)
+        this.$message.success(
+          this.twoStep
+            ? `已通过 SSH 连接 ${username}@${target}`
+            : `已通过 SSH 连接 ${username}@${target} 并${this.purpose}`
+        )
       } catch (error) {
         this.$message.error(toErrorMessage(error))
       } finally {
         this.connecting = false
+      }
+    },
+    async disconnectSsh(): Promise<void> {
+      if (!this.disconnect || this.disconnecting || this.busy) return
+      this.disconnecting = true
+      try {
+        await this.disconnect()
+      } catch (error) {
+        this.$message.error(toErrorMessage(error))
+      } finally {
+        this.disconnecting = false
       }
     },
     formatRelative(value: string): string {
@@ -519,23 +581,25 @@ export default defineComponent({
 
 .address-option__text {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: 10px;
   min-width: 0;
 }
 
 .address-option__text strong {
-  overflow: hidden;
+  flex: none;
   color: var(--rp-ink);
   font-size: 12.5px;
   font-weight: 700;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .address-option__text small {
+  overflow: hidden;
   color: var(--rp-muted);
   font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .address-option__remove {
