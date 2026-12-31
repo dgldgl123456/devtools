@@ -20,6 +20,13 @@ export default defineConfig({
     }
   },
   renderer: {
+    server: {
+      watch: {
+        // Atomic-write tools leave short-lived `.<name>.<pid>.<uuid>.tmpdir` folders next to the
+        // file; watching them crashes the dev server on Windows.
+        ignored: ['**/*.tmpdir', '**/*.tmpdir/**']
+      }
+    },
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer/src'),
