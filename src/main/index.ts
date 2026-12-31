@@ -10,6 +10,7 @@ import type {
   BoardWifiConnectRequest,
   BoardWiredConnectRequest,
   FileFilterOption,
+  ImuConfigInfo,
   ModelSessionRequest,
   PickedFile,
   SerialConnectRequest,
@@ -19,6 +20,18 @@ import type {
 } from '../shared/types'
 import { connectAdb, disconnectAdb, scanAdbDevices } from './devices'
 import { probeEnvironment } from './environment'
+import {
+  connectImuRobot,
+  disconnectImuRobot,
+  fetchImuConfig,
+  readImuSample,
+  readRobotPose,
+  runImuDiagnostics,
+  startImuDebug,
+  startPoseStream,
+  stopImuDebug,
+  stopPoseStream
+} from './imuDebug'
 import {
   importKnowledgeDocuments,
   listKnowledgeDocuments,
@@ -394,6 +407,69 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('ssh:credentials-get', async () => readSshCredentials())
 
+  ipcMain.handle('imu:connect', async (_event, request: SshModelFetchRequest) => {
+    try {
+      const info = await connectImuRobot(request)
+      await saveSshCredentials({
+        username: String(request?.username ?? ''),
+        password: String(request?.password ?? ''),
+        rememberPassword: !!request?.rememberPassword
+      })
+      try {
+        await saveWirelessAddress(request.address)
+      } catch {
+        // 记录 IP 历史失败不应影响已经建立的连接
+      }
+      return info
+    } catch (error) {
+      await appendLog({
+        level: 'warn',
+        scope: 'imu',
+        message: '连接机器人失败',
+        detail: String(error)
+      })
+      throw error
+    }
+  })
+
+  ipcMain.handle('imu:config', async () => fetchImuConfig())
+
+  ipcMain.handle('imu:start', async (_event, config: ImuConfigInfo) => {
+    try {
+      await startImuDebug(config)
+    } catch (error) {
+      await appendLog({
+        level: 'warn',
+        scope: 'imu',
+        message: '启动 IMU 读取失败',
+        detail: String(error)
+      })
+      throw error
+    }
+  })
+
+  ipcMain.handle('imu:read', async () => readImuSample())
+
+  ipcMain.handle('imu:diagnose', async () => runImuDiagnostics())
+
+  ipcMain.handle('imu:stop', async () => {
+    await stopImuDebug()
+  })
+
+  ipcMain.handle('imu:disconnect', async () => {
+    await disconnectImuRobot()
+  })
+
+  ipcMain.handle('pose:start', async (_event, request: SshModelFetchRequest) => {
+    await startPoseStream(request)
+  })
+
+  ipcMain.handle('pose:read', async () => readRobotPose())
+
+  ipcMain.handle('pose:stop', async () => {
+    await stopPoseStream()
+  })
+
   ipcMain.handle('kb:list', async () => listKnowledgeDocuments())
 
   ipcMain.handle('kb:import', async (_event, category: unknown) => {
@@ -532,6 +608,8 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     mainWindow = null
     void closeAllSerialSessions()
+    void disconnectImuRobot()
+    void stopPoseStream()
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -577,7 +655,8 @@ if (!hasSingleInstanceLock) {
   })
 
   app.whenReady().then(async () => {
-    app.setAppUserModelId('com.roboparty.toolchain')
+    // 开发版用单独的 AppUserModelID：与已安装版共用时，Windows 会沿用已安装版快捷方式的图标和分组。
+    app.setAppUserModelId(isDev ? 'com.roboparty.toolchain.dev' : 'com.roboparty.toolchain')
     Menu.setApplicationMenu(null)
     protocol.handle(MODEL_SCHEME, handleModelProtocol)
     await mkdir(logsDirectory(), { recursive: true }).catch(() => undefined)
@@ -621,5 +700,7 @@ if (!hasSingleInstanceLock) {
 
   app.on('before-quit', () => {
     void closeAllSerialSessions()
+    void disconnectImuRobot()
+    void stopPoseStream()
   })
 }

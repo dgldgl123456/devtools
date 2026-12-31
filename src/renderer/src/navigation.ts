@@ -44,6 +44,13 @@ export const navGroups: NavGroup[] = [
         status: 'live'
       },
       {
+        id: 'imu',
+        label: 'IMU 调试',
+        caption: '姿态角、角速度与加速度',
+        icon: 'activity',
+        status: 'live'
+      },
+      {
         id: 'kb',
         label: '知识库',
         caption: '电机协议与 IMU 协议文档',

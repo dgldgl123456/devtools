@@ -17,6 +17,10 @@ const PULL_TIMEOUT_MS = 300_000
 const SSH_READY_TIMEOUT_MS = 20_000
 const ROOT_DEPTH = ROBOT_SHARE_ROOT.split('/').length
 const PACKAGE_NAME = /^[A-Za-z0-9._-]+$/
+const ROBOT_TYPE = /^[A-Za-z0-9_-]+$/
+
+/** Prints the robot type from the config rp-server uses, e.g. `rp1`. Read-only. */
+const ROBOT_TYPE_COMMAND = String.raw`cfg=$(for f in /etc/default/rp-server /etc/rp-server/rp-server.env; do [ -f "$f" ] && sed -n 's/^[[:space:]]*RP_ROBOT_CONFIG=//p' "$f" | tail -n1; done | tail -n1 | tr -d "\"'"); [ -n "$cfg" ] || cfg=/opt/roboparty/share/roboparty_inference/robots/rpo/robot.yaml; if [ -f "$cfg" ]; then awk '/^[[:space:]]*type:/{gsub(/["\r]/,"",$2); print $2; exit}' "$cfg"; fi`
 
 function cacheRoot(): string {
   return join(app.getPath('userData'), 'robot-model')
@@ -41,11 +45,28 @@ function packageOf(remoteFile: string): string | null {
   return name || null
 }
 
-function pickUrdf(candidates: string[]): string | null {
+function parseRobotType(stdout: string): string {
+  const value =
+    stdout
+      .replace(/\r/g, '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .pop() ?? ''
+  return ROBOT_TYPE.test(value) ? value : ''
+}
+
+/**
+ * Pick the URDF that belongs to this robot: the description package named after
+ * the robot type (e.g. `rp1` → `rp1_description`), else the default one.
+ */
+function pickUrdf(candidates: string[], robotType: string): string | null {
   if (!candidates.length) return null
+  const base = robotType.split('_')[0]
+  const preferred = base ? `${base}_description` : PREFERRED_PACKAGE
   const rank = (path: string): number => {
     let score = 0
-    if (packageOf(path) === PREFERRED_PACKAGE) score -= 10
+    if (packageOf(path) === preferred) score -= 10
     if (/\/urdf\//.test(path)) score -= 2
     return score * 1000 + path.length
   }
@@ -192,10 +213,20 @@ export async function fetchRobotModel(preferredSerial?: string): Promise<RobotMo
     20000
   )
   const candidates = parseUrdfCandidates(found.stdout)
-  const remoteUrdf = pickUrdf(candidates)
+  const typeResult = await runAdb(
+    adbPath,
+    [
+      '-s',
+      device.serial,
+      'shell',
+      `PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH; ${ROBOT_TYPE_COMMAND}`
+    ],
+    10000
+  )
+  const remoteUrdf = pickUrdf(candidates, parseRobotType(typeResult.stdout))
   if (!remoteUrdf) {
     throw new Error(
-      `在机器人 ${ROBOT_SHARE_ROOT} 下没有找到 .urdf 文件（${device.serial}）。请确认已安装 ${PREFERRED_PACKAGE}。`
+      `在机器人 ${ROBOT_SHARE_ROOT} 下没有找到 .urdf 文件（${device.serial}）。请确认已安装机器人的描述包（如 ${PREFERRED_PACKAGE}）。`
     )
   }
   const mainPackage = packageOf(remoteUrdf)
@@ -261,7 +292,7 @@ function mapSshConnectError(
   return new Error(`SSH 连接 ${host}:${port} 失败：${text}`)
 }
 
-function openSshConnection(
+export function openSshConnection(
   host: string,
   port: number,
   username: string,
@@ -445,11 +476,16 @@ export async function fetchRobotModelViaSsh(
       20000
     )
     const candidates = parseUrdfCandidates(found.stdout)
-    const remoteUrdf = pickUrdf(candidates)
+    const typeResult = await execSsh(
+      client,
+      `PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH; ${ROBOT_TYPE_COMMAND}`,
+      10000
+    )
+    const remoteUrdf = pickUrdf(candidates, parseRobotType(typeResult.stdout))
     if (!remoteUrdf) {
       const detail = found.stderr.trim() ? `（${found.stderr.trim().slice(0, 160)}）` : ''
       throw new Error(
-        `已通过 SSH 登录 ${serial}，但在 ${ROBOT_SHARE_ROOT} 下没有找到 .urdf 文件${detail}。请确认已安装 ${PREFERRED_PACKAGE}。`
+        `已通过 SSH 登录 ${serial}，但在 ${ROBOT_SHARE_ROOT} 下没有找到 .urdf 文件${detail}。请确认已安装机器人的描述包（如 ${PREFERRED_PACKAGE}）。`
       )
     }
     const mainPackage = packageOf(remoteUrdf)
